@@ -1487,5 +1487,4 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: KalinKlavye-APK
-          path: app/build/outputs/apk/debug/app-debug.apkz
-          
+          path: app/build/outputs/apk/debug/*.apk

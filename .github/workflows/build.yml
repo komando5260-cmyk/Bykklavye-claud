@@ -23,8 +23,8 @@ jobs:
                   applicationId = "com.umit.kalinklavye"
                   minSdk = 24
                   targetSdk = 34
-                  versionCode = 7
-                  versionName = "2.5"
+                  versionCode = 8
+                  versionName = "2.6"
               }
               compileOptions {
                   sourceCompatibility = JavaVersion.VERSION_17
@@ -676,7 +676,7 @@ jobs:
 
               private fun lp(w: Float, hdp: Int): LinearLayout.LayoutParams {
                   val p = LinearLayout.LayoutParams(0, dp(hdp), w)
-                  val mx = dpF(1.6f)
+                  val mx = dpF(0.45f)
                   val my = dpF(2.0f)
                   p.setMargins(mx, my, mx, my)
                   return p
@@ -869,18 +869,18 @@ jobs:
                           }
                       }
 
-                  // 4 sıra harf düzeni: Satır başına 8-9 tuş düşer, her harf %35 daha geniş olur!
-                  val r1 = if (lang == 0) "qwertyuıo" else "qwertyui"
-                  val r2 = if (lang == 0) "pğüasdfgh" else "opasdfgh"
-                  val r3 = if (lang == 0) "jklşizxcv" else "jklzxcvb"
-                  val r4 = if (lang == 0) "bnmöç" else "nm"
+                  val r1 = if (lang == 0) "qwertyuıopğü" else "qwertyuiop"
+                  val r2 = if (lang == 0) "asdfghjklşi" else "asdfghjkl"
+                  val r3 = if (lang == 0) "zxcvbnmöç" else "zxcvbnm"
+                  val l2 = midRowLetters(r2)
+                  val row2 = if (lang == 0) l2 else listOf(K("", "PAD", 0.35f)) + l2 + K("", "PAD", 0.35f)
                   val shiftLabel = if (shiftMode == 0) "⇧" else if (shiftMode == 1) "⬆" else "⇪"
                   val rows = ArrayList<List<K>>()
                   if (numRow) rows.add("1234567890".map { K("$it", "$it") })
                   rows.add(topRowLetters(r1))
-                  rows.add(midRowLetters(r2))
-                  rows.add(midRowLetters(r3))
-                  rows.add(listOf(K(shiftLabel, "SHIFT", 1.45f, true)) + botRowLetters(r4) + K("⌫", "DEL", 1.45f, true))
+                  rows.add(row2)
+                  // Ç sırasındaki SHIFT ve ⌫ tuşlarını 1.45f yerine 1.02f yaparak z-x-c-v-b-n-m-ö-ç harflerine maksimum genişlik ver!
+                  rows.add(listOf(K(shiftLabel, "SHIFT", 1.02f, true)) + botRowLetters(r3) + K("⌫", "DEL", 1.02f, true))
                   rows.add(bottom)
                   return rows
               }
@@ -895,7 +895,7 @@ jobs:
                   r.setBackgroundColor(t[0])
                   val extra = (resources.displayMetrics.widthPixels * 0.18f).toInt()
                   val one = prefs.getInt("tek_el", 0)
-                  r.setPadding(dp(2) + (if (one == 2) extra else 0), dp(3), dp(2) + (if (one == 1) extra else 0), dp(4))
+                  r.setPadding(dpF(0.5f) + (if (one == 2) extra else 0), dp(3), dpF(0.5f) + (if (one == 1) extra else 0), dp(4))
                   if (panel == 1 || panel == 2 || panel == 6) {
                       buildPanel(r, t, h)
                       return
@@ -950,7 +950,7 @@ jobs:
                       hint.text = k.hint
                       hint.gravity = Gravity.TOP or Gravity.END
                       hint.includeFontPadding = false
-                      hint.setPadding(0, dp(2), dp(4), 0)
+                      hint.setPadding(0, dp(1), dp(2), 0)
                       hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
                       hint.typeface = Typeface.DEFAULT_BOLD
                       hint.setTextColor(withAlpha(textColor, 135))
@@ -977,11 +977,12 @@ jobs:
                   val size = when {
                       k.code == "SPACE" -> 15f
                       k.code == "SYM" -> 15f
-                      k.special -> 19f
-                      bold -> 28f
-                      else -> 23f
+                      k.special -> 18f
+                      bold -> 26f
+                      else -> 22f
                   }
                   v.setTextSize(TypedValue.COMPLEX_UNIT_SP, size)
+                  if (letter) v.textScaleX = 1.16f
                   v.typeface = if (bold) Typeface.create(Typeface.DEFAULT, Typeface.BOLD) else Typeface.DEFAULT
                   box.addView(
                       v,
@@ -2303,7 +2304,7 @@ jobs:
                       return et
                   }
 
-                  col.addView(label("Kalın Klavye v2.5 (4 Sıra Geniş Tuşlar)", 26f, true))
+                  col.addView(label("Kalın Klavye v2.6 (Tam Geniş Sıkı Tuşlar)", 26f, true))
                   col.addView(label("Sıfır gecikmeli yazma ve hızlanan silme motoru, tuş büyüteç balonu, canlı internet tahmini ve yapay zeka desteği."))
 
                   button("1. Klavyeyi etkinleştir") { startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) }

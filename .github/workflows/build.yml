@@ -23,8 +23,8 @@ jobs:
                   applicationId = "com.umit.kalinklavye"
                   minSdk = 24
                   targetSdk = 34
-                  versionCode = 10
-                  versionName = "2.8"
+                  versionCode = 11
+                  versionName = "2.9"
               }
               compileOptions {
                   sourceCompatibility = JavaVersion.VERSION_17
@@ -37,6 +37,12 @@ jobs:
                       storePassword = "kalinklavye2026"
                       keyAlias = "kalin"
                       keyPassword = "kalinklavye2026"
+                  }
+              }
+              signingConfigs {
+                  getByName("debug") {
+                      enableV1Signing = true
+                      enableV2Signing = true
                   }
               }
               buildTypes {
@@ -2319,7 +2325,7 @@ jobs:
                       return et
                   }
 
-                  col.addView(label("Kalın Klavye v2.8 (Özel İkonlu & Sabit İmzalı)", 26f, true))
+                  col.addView(label("Kalın Klavye v2.9 (HyperOS Tam Uyumlu İkon)", 26f, true))
                   col.addView(label("Sıfır gecikmeli yazma ve hızlanan silme motoru, tuş büyüteç balonu, canlı internet tahmini ve yapay zeka desteği."))
 
                   button("1. Klavyeyi etkinleştir") { startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) }
@@ -2474,35 +2480,19 @@ jobs:
           mkdir -p app/src/main/res/drawable
           cat > app/src/main/res/drawable/ic_launcher_background.xml <<'KLV_EOF'
           <?xml version="1.0" encoding="utf-8"?>
-          <vector xmlns:android="http://schemas.android.com/apk/res/android"
-              xmlns:aapt="http://schemas.android.com/aapt"
-              android:width="108dp"
-              android:height="108dp"
-              android:viewportWidth="108"
-              android:viewportHeight="108">
-              <path android:pathData="M0,0h108v108h-108z">
-                  <aapt:attr name="android:fillColor">
-                      <gradient
-                          android:startX="0"
-                          android:startY="0"
-                          android:endX="108"
-                          android:endY="108"
-                          android:type="linear">
-                          <item android:offset="0.0" android:color="#FF0F172A" />
-                          <item android:offset="0.55" android:color="#FF1E293B" />
-                          <item android:offset="1.0" android:color="#FF090D16" />
-                      </gradient>
-                  </aapt:attr>
-              </path>
-              <path
-                  android:fillColor="#1A3B82F6"
-                  android:pathData="M54,12A42,42 0 1,1 54,96A42,42 0 1,1 54,12Z" />
-          </vector>
+          <shape xmlns:android="http://schemas.android.com/apk/res/android"
+              android:shape="rectangle">
+              <gradient
+                  android:angle="315"
+                  android:startColor="#0F172A"
+                  android:centerColor="#1E293B"
+                  android:endColor="#090D16"
+                  android:type="linear" />
+          </shape>
           KLV_EOF
           cat > app/src/main/res/drawable/ic_launcher_foreground.xml <<'KLV_EOF'
           <?xml version="1.0" encoding="utf-8"?>
           <vector xmlns:android="http://schemas.android.com/apk/res/android"
-              xmlns:aapt="http://schemas.android.com/aapt"
               android:width="108dp"
               android:height="108dp"
               android:viewportWidth="108"
@@ -2511,50 +2501,29 @@ jobs:
               <path
                   android:fillColor="#FF060911"
                   android:pathData="M31,26 L77,26 Q84,26 84,33 L84,78 Q84,85 77,85 L31,85 Q24,85 24,78 L24,33 Q24,26 31,26 Z" />
-              <!-- 3D tus yan govdesi (Koyu Altin/Kehribar kenar) -->
+              <!-- 3D tus yan govdesi (Altin/Kehribar kenar) -->
               <path
                   android:fillColor="#FFB45309"
                   android:pathData="M31,24 L77,24 Q83,24 83,30 L83,75 Q83,81 77,81 L31,81 Q25,81 25,75 L25,30 Q25,24 31,24 Z" />
               <!-- Tus ust yuzeyi -->
-              <path android:pathData="M31,24 L77,24 Q83,24 83,30 L83,71 Q83,77 77,77 L31,77 Q25,77 25,71 L25,30 Q25,24 31,24 Z">
-                  <aapt:attr name="android:fillColor">
-                      <gradient
-                          android:startX="25"
-                          android:startY="24"
-                          android:endX="83"
-                          android:endY="77"
-                          android:type="linear">
-                          <item android:offset="0.0" android:color="#FF293548" />
-                          <item android:offset="1.0" android:color="#FF161E2E" />
-                      </gradient>
-                  </aapt:attr>
-              </path>
-              <!-- Tus ust kenar parlak cercevesi -->
+              <path
+                  android:fillColor="#FF1E293B"
+                  android:pathData="M31,24 L77,24 Q83,24 83,30 L83,71 Q83,77 77,77 L31,77 Q25,77 25,71 L25,30 Q25,24 31,24 Z" />
+              <!-- Tus ust kenar parlak altın cercevesi -->
               <path
                   android:fillColor="#00000000"
                   android:strokeColor="#FFF59E0B"
-                  android:strokeWidth="1.4"
-                  android:pathData="M31,24.7 L77,24.7 Q82.3,24.7 82.3,30 L82.3,71 Q82.3,76.3 77,76.3 L31,76.3 Q25.7,76.3 25.7,71 L25.7,30 Q25.7,24.7 31,24.7 Z" />
+                  android:strokeWidth="1.6"
+                  android:pathData="M31,24.8 L77,24.8 Q82.2,24.8 82.2,30 L82.2,71 Q82.2,76.2 77,76.2 L31,76.2 Q25.8,76.2 25.8,71 L25.8,30 Q25.8,24.8 31,24.8 Z" />
               <!-- Kalin K harfi golgesi -->
               <path
                   android:fillColor="#AA000000"
                   android:pathData="M39,35.5 L47.5,35.5 L47.5,48.5 L60.5,35.5 L71,35.5 L56,50 L72,66.5 L61,66.5 L47.5,52.5 L47.5,66.5 L39,66.5 Z" />
-              <!-- Kalin Altin/Beyaz K Harfi -->
-              <path android:pathData="M39,34 L47.5,34 L47.5,47 L60.5,34 L71,34 L56,48.5 L72,65 L61,65 L47.5,51 L47.5,65 L39,65 Z">
-                  <aapt:attr name="android:fillColor">
-                      <gradient
-                          android:startX="39"
-                          android:startY="34"
-                          android:endX="72"
-                          android:endY="65"
-                          android:type="linear">
-                          <item android:offset="0.0" android:color="#FFFDE68A" />
-                          <item android:offset="0.45" android:color="#FFF59E0B" />
-                          <item android:offset="1.0" android:color="#FFD97706" />
-                      </gradient>
-                  </aapt:attr>
-              </path>
-              <!-- Alt mini klavye tus seridi (3 kucuk tus vurgusu) -->
+              <!-- Kalin Parlak Altin K Harfi -->
+              <path
+                  android:fillColor="#FFFBBF24"
+                  android:pathData="M39,34 L47.5,34 L47.5,47 L60.5,34 L71,34 L56,48.5 L72,65 L61,65 L47.5,51 L47.5,65 L39,65 Z" />
+              <!-- Alt mini klavye tus seridi -->
               <path
                   android:fillColor="#FF38BDF8"
                   android:pathData="M33,70.5 L43,70.5 Q44.5,70.5 44.5,72 Q44.5,73.5 43,73.5 L33,73.5 Q31.5,73.5 31.5,72 Q31.5,70.5 33,70.5 Z" />
@@ -2581,6 +2550,55 @@ jobs:
               <foreground android:drawable="@drawable/ic_launcher_foreground" />
           </adaptive-icon>
           KLV_EOF
+          python3 - <<'PY_EOF'
+          import os, zlib, struct
+
+          def make_png(path, size=192):
+              os.makedirs(os.path.dirname(path), exist_ok=True)
+              w = h = size
+              rows = []
+              for y in range(h):
+                  row = bytearray([0])
+                  for x in range(w):
+                      nx, ny = x / w, y / h
+                      # Koyu lacivert arka plan
+                      r, g, b, a = 15, 23, 42, 255
+                      # 3D tus govdesi (0.18 - 0.82)
+                      if 0.18 <= nx <= 0.82 and 0.18 <= ny <= 0.84:
+                          if ny > 0.78:
+                              r, g, b = 180, 83, 9   # altin 3D alt kenar
+                          elif nx <= 0.20 or nx >= 0.80 or ny <= 0.20:
+                              r, g, b = 245, 158, 11 # altin cerceve
+                          else:
+                              r, g, b = 30, 41, 59   # tus ust yuzey
+                      # Altin K harfi
+                      in_stem = (0.34 <= nx <= 0.43) and (0.30 <= ny <= 0.68)
+                      diag_up = (0.42 <= nx <= 0.67) and abs((ny - 0.49) + (nx - 0.42) * 0.76) <= 0.055 and ny <= 0.51
+                      diag_dn = (0.42 <= nx <= 0.68) and abs((ny - 0.49) - (nx - 0.42) * 0.76) <= 0.055 and ny >= 0.48
+                      if in_stem or diag_up or diag_dn:
+                          r, g, b = 251, 191, 36
+                      # Alt 3 mini tus cizgisi
+                      if 0.72 <= ny <= 0.755:
+                          if 0.27 <= nx <= 0.40 or 0.60 <= nx <= 0.73:
+                              r, g, b = 56, 189, 248
+                          elif 0.43 <= nx <= 0.57:
+                              r, g, b = 245, 158, 11
+                      row.extend((r, g, b, a))
+                  rows.append(bytes(row))
+              raw = b"".join(rows)
+              def chunk(tag, data):
+                  return struct.pack("!I", len(data)) + tag + data + struct.pack("!I", zlib.crc32(tag + data) & 0xffffffff)
+              ihdr = struct.pack("!IIBBBBB", w, h, 8, 6, 0, 0, 0)
+              png = b"‰PNG
+ 
+" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b"")
+              with open(path, "wb") as f:
+                  f.write(png)
+
+          for d, sz in [("mipmap-mdpi", 48), ("mipmap-hdpi", 72), ("mipmap-xhdpi", 96), ("mipmap-xxhdpi", 144), ("mipmap-xxxhdpi", 192)]:
+              make_png(f"app/src/main/res/{d}/ic_launcher.png", sz)
+              make_png(f"app/src/main/res/{d}/ic_launcher_round.png", sz)
+          PY_EOF
           mkdir -p app/src/main/res/xml
           cat > app/src/main/res/xml/method.xml <<'KLV_EOF'
           <?xml version="1.0" encoding="utf-8"?>

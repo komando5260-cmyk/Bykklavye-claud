@@ -23,8 +23,8 @@ jobs:
                   applicationId = "com.umit.kalinklavye"
                   minSdk = 24
                   targetSdk = 34
-                  versionCode = 6
-                  versionName = "2.4"
+                  versionCode = 7
+                  versionName = "2.5"
               }
               compileOptions {
                   sourceCompatibility = JavaVersion.VERSION_17
@@ -676,7 +676,7 @@ jobs:
 
               private fun lp(w: Float, hdp: Int): LinearLayout.LayoutParams {
                   val p = LinearLayout.LayoutParams(0, dp(hdp), w)
-                  val mx = dpF(1.3f)
+                  val mx = dpF(1.6f)
                   val my = dpF(2.0f)
                   p.setMargins(mx, my, mx, my)
                   return p
@@ -869,17 +869,18 @@ jobs:
                           }
                       }
 
-                  val r1 = if (lang == 0) "qwertyuıopğü" else "qwertyuiop"
-                  val r2 = if (lang == 0) "asdfghjklşi" else "asdfghjkl"
-                  val r3 = if (lang == 0) "zxcvbnmöç" else "zxcvbnm"
-                  val l2 = midRowLetters(r2)
-                  val row2 = if (lang == 0) l2 else listOf(K("", "PAD", 0.45f)) + l2 + K("", "PAD", 0.45f)
+                  // 4 sıra harf düzeni: Satır başına 8-9 tuş düşer, her harf %35 daha geniş olur!
+                  val r1 = if (lang == 0) "qwertyuıo" else "qwertyui"
+                  val r2 = if (lang == 0) "pğüasdfgh" else "opasdfgh"
+                  val r3 = if (lang == 0) "jklşizxcv" else "jklzxcvb"
+                  val r4 = if (lang == 0) "bnmöç" else "nm"
                   val shiftLabel = if (shiftMode == 0) "⇧" else if (shiftMode == 1) "⬆" else "⇪"
                   val rows = ArrayList<List<K>>()
                   if (numRow) rows.add("1234567890".map { K("$it", "$it") })
                   rows.add(topRowLetters(r1))
-                  rows.add(row2)
-                  rows.add(listOf(K(shiftLabel, "SHIFT", 1.45f, true)) + botRowLetters(r3) + K("⌫", "DEL", 1.45f, true))
+                  rows.add(midRowLetters(r2))
+                  rows.add(midRowLetters(r3))
+                  rows.add(listOf(K(shiftLabel, "SHIFT", 1.45f, true)) + botRowLetters(r4) + K("⌫", "DEL", 1.45f, true))
                   rows.add(bottom)
                   return rows
               }
@@ -977,8 +978,8 @@ jobs:
                       k.code == "SPACE" -> 15f
                       k.code == "SYM" -> 15f
                       k.special -> 19f
-                      bold -> 25f
-                      else -> 21f
+                      bold -> 28f
+                      else -> 23f
                   }
                   v.setTextSize(TypedValue.COMPLEX_UNIT_SP, size)
                   v.typeface = if (bold) Typeface.create(Typeface.DEFAULT, Typeface.BOLD) else Typeface.DEFAULT
@@ -2302,7 +2303,7 @@ jobs:
                       return et
                   }
 
-                  col.addView(label("Kalın Klavye v2.4 (Tam Ses Kontrolü)", 26f, true))
+                  col.addView(label("Kalın Klavye v2.5 (4 Sıra Geniş Tuşlar)", 26f, true))
                   col.addView(label("Sıfır gecikmeli yazma ve hızlanan silme motoru, tuş büyüteç balonu, canlı internet tahmini ve yapay zeka desteği."))
 
                   button("1. Klavyeyi etkinleştir") { startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) }

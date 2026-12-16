@@ -23,8 +23,8 @@ jobs:
                   applicationId = "com.umit.kalinklavye"
                   minSdk = 24
                   targetSdk = 34
-                  versionCode = 9
-                  versionName = "2.7"
+                  versionCode = 10
+                  versionName = "2.8"
               }
               compileOptions {
                   sourceCompatibility = JavaVersion.VERSION_17
@@ -60,6 +60,8 @@ jobs:
               </queries>
               <application
                   android:label="Kalın Klavye"
+                  android:icon="@mipmap/ic_launcher"
+                  android:roundIcon="@mipmap/ic_launcher_round"
                   android:theme="@android:style/Theme.DeviceDefault.Light.NoActionBar">
                   <activity android:name=".MainActivity" android:exported="true">
                       <intent-filter>
@@ -2317,7 +2319,7 @@ jobs:
                       return et
                   }
 
-                  col.addView(label("Kalın Klavye v2.7 (Sabit İmzalı Tam Geniş Tuşlar)", 26f, true))
+                  col.addView(label("Kalın Klavye v2.8 (Özel İkonlu & Sabit İmzalı)", 26f, true))
                   col.addView(label("Sıfır gecikmeli yazma ve hızlanan silme motoru, tuş büyüteç balonu, canlı internet tahmini ve yapay zeka desteği."))
 
                   button("1. Klavyeyi etkinleştir") { startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) }
@@ -2468,6 +2470,116 @@ jobs:
                   intArrayOf(0xFF3A3A42.toInt(), 0xFF6B7280.toInt(), 0xFFFFFFFF.toInt(), 0xFF4B5563.toInt(), 0xFF3B82F6.toInt())
               )
           }
+          KLV_EOF
+          mkdir -p app/src/main/res/drawable
+          cat > app/src/main/res/drawable/ic_launcher_background.xml <<'KLV_EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              xmlns:aapt="http://schemas.android.com/aapt"
+              android:width="108dp"
+              android:height="108dp"
+              android:viewportWidth="108"
+              android:viewportHeight="108">
+              <path android:pathData="M0,0h108v108h-108z">
+                  <aapt:attr name="android:fillColor">
+                      <gradient
+                          android:startX="0"
+                          android:startY="0"
+                          android:endX="108"
+                          android:endY="108"
+                          android:type="linear">
+                          <item android:offset="0.0" android:color="#FF0F172A" />
+                          <item android:offset="0.55" android:color="#FF1E293B" />
+                          <item android:offset="1.0" android:color="#FF090D16" />
+                      </gradient>
+                  </aapt:attr>
+              </path>
+              <path
+                  android:fillColor="#1A3B82F6"
+                  android:pathData="M54,12A42,42 0 1,1 54,96A42,42 0 1,1 54,12Z" />
+          </vector>
+          KLV_EOF
+          cat > app/src/main/res/drawable/ic_launcher_foreground.xml <<'KLV_EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              xmlns:aapt="http://schemas.android.com/aapt"
+              android:width="108dp"
+              android:height="108dp"
+              android:viewportWidth="108"
+              android:viewportHeight="108">
+              <!-- Alt 3D tus derinlik golgesi -->
+              <path
+                  android:fillColor="#FF060911"
+                  android:pathData="M31,26 L77,26 Q84,26 84,33 L84,78 Q84,85 77,85 L31,85 Q24,85 24,78 L24,33 Q24,26 31,26 Z" />
+              <!-- 3D tus yan govdesi (Koyu Altin/Kehribar kenar) -->
+              <path
+                  android:fillColor="#FFB45309"
+                  android:pathData="M31,24 L77,24 Q83,24 83,30 L83,75 Q83,81 77,81 L31,81 Q25,81 25,75 L25,30 Q25,24 31,24 Z" />
+              <!-- Tus ust yuzeyi -->
+              <path android:pathData="M31,24 L77,24 Q83,24 83,30 L83,71 Q83,77 77,77 L31,77 Q25,77 25,71 L25,30 Q25,24 31,24 Z">
+                  <aapt:attr name="android:fillColor">
+                      <gradient
+                          android:startX="25"
+                          android:startY="24"
+                          android:endX="83"
+                          android:endY="77"
+                          android:type="linear">
+                          <item android:offset="0.0" android:color="#FF293548" />
+                          <item android:offset="1.0" android:color="#FF161E2E" />
+                      </gradient>
+                  </aapt:attr>
+              </path>
+              <!-- Tus ust kenar parlak cercevesi -->
+              <path
+                  android:fillColor="#00000000"
+                  android:strokeColor="#FFF59E0B"
+                  android:strokeWidth="1.4"
+                  android:pathData="M31,24.7 L77,24.7 Q82.3,24.7 82.3,30 L82.3,71 Q82.3,76.3 77,76.3 L31,76.3 Q25.7,76.3 25.7,71 L25.7,30 Q25.7,24.7 31,24.7 Z" />
+              <!-- Kalin K harfi golgesi -->
+              <path
+                  android:fillColor="#AA000000"
+                  android:pathData="M39,35.5 L47.5,35.5 L47.5,48.5 L60.5,35.5 L71,35.5 L56,50 L72,66.5 L61,66.5 L47.5,52.5 L47.5,66.5 L39,66.5 Z" />
+              <!-- Kalin Altin/Beyaz K Harfi -->
+              <path android:pathData="M39,34 L47.5,34 L47.5,47 L60.5,34 L71,34 L56,48.5 L72,65 L61,65 L47.5,51 L47.5,65 L39,65 Z">
+                  <aapt:attr name="android:fillColor">
+                      <gradient
+                          android:startX="39"
+                          android:startY="34"
+                          android:endX="72"
+                          android:endY="65"
+                          android:type="linear">
+                          <item android:offset="0.0" android:color="#FFFDE68A" />
+                          <item android:offset="0.45" android:color="#FFF59E0B" />
+                          <item android:offset="1.0" android:color="#FFD97706" />
+                      </gradient>
+                  </aapt:attr>
+              </path>
+              <!-- Alt mini klavye tus seridi (3 kucuk tus vurgusu) -->
+              <path
+                  android:fillColor="#FF38BDF8"
+                  android:pathData="M33,70.5 L43,70.5 Q44.5,70.5 44.5,72 Q44.5,73.5 43,73.5 L33,73.5 Q31.5,73.5 31.5,72 Q31.5,70.5 33,70.5 Z" />
+              <path
+                  android:fillColor="#FFF59E0B"
+                  android:pathData="M48,70.5 L60,70.5 Q61.5,70.5 61.5,72 Q61.5,73.5 60,73.5 L48,73.5 Q46.5,73.5 46.5,72 Q46.5,70.5 48,70.5 Z" />
+              <path
+                  android:fillColor="#FF38BDF8"
+                  android:pathData="M65,70.5 L75,70.5 Q76.5,70.5 76.5,72 Q76.5,73.5 75,73.5 L65,73.5 Q63.5,73.5 63.5,72 Q63.5,70.5 65,70.5 Z" />
+          </vector>
+          KLV_EOF
+          mkdir -p app/src/main/res/mipmap-anydpi-v26
+          cat > app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml <<'KLV_EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+              <background android:drawable="@drawable/ic_launcher_background" />
+              <foreground android:drawable="@drawable/ic_launcher_foreground" />
+          </adaptive-icon>
+          KLV_EOF
+          cat > app/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml <<'KLV_EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+              <background android:drawable="@drawable/ic_launcher_background" />
+              <foreground android:drawable="@drawable/ic_launcher_foreground" />
+          </adaptive-icon>
           KLV_EOF
           mkdir -p app/src/main/res/xml
           cat > app/src/main/res/xml/method.xml <<'KLV_EOF'

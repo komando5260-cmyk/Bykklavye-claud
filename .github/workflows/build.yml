@@ -23,14 +23,27 @@ jobs:
                   applicationId = "com.umit.kalinklavye"
                   minSdk = 24
                   targetSdk = 34
-                  versionCode = 8
-                  versionName = "2.6"
+                  versionCode = 9
+                  versionName = "2.7"
               }
               compileOptions {
                   sourceCompatibility = JavaVersion.VERSION_17
                   targetCompatibility = JavaVersion.VERSION_17
               }
               kotlinOptions { jvmTarget = "17" }
+              signingConfigs {
+                  getByName("debug") {
+                      storeFile = file("kalin-sabit.keystore")
+                      storePassword = "kalinklavye2026"
+                      keyAlias = "kalin"
+                      keyPassword = "kalinklavye2026"
+                  }
+              }
+              buildTypes {
+                  getByName("debug") {
+                      signingConfig = signingConfigs.getByName("debug")
+                  }
+              }
           }
           KLV_EOF
           mkdir -p app/src/main
@@ -2304,7 +2317,7 @@ jobs:
                       return et
                   }
 
-                  col.addView(label("Kalın Klavye v2.6 (Tam Geniş Sıkı Tuşlar)", 26f, true))
+                  col.addView(label("Kalın Klavye v2.7 (Sabit İmzalı Tam Geniş Tuşlar)", 26f, true))
                   col.addView(label("Sıfır gecikmeli yazma ve hızlanan silme motoru, tuş büyüteç balonu, canlı internet tahmini ve yapay zeka desteği."))
 
                   button("1. Klavyeyi etkinleştir") { startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) }
@@ -2492,6 +2505,9 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
+      - name: Sabit imza dosyasi olustur
+        run: |
+          keytool -genkeypair -v -keystore app/kalin-sabit.keystore -alias kalin -keyalg RSA -keysize 2048 -validity 10000 -storepass kalinklavye2026 -keypass kalinklavye2026 -dname "CN=Umit Yilmaz, OU=KalinKlavye, O=Umit, L=Istanbul, S=Istanbul, C=TR" -startdate "2026/01/01 00:00:00" 
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: 8.7

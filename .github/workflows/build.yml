@@ -1023,7 +1023,7 @@ jobs:
                       when (e.action) {
                           MotionEvent.ACTION_DOWN -> {
                               box.background = shape3D(fill, true)
-                              box.translationY = dpF(2.0f)
+                              box.translationY = dpF(2.0f).toFloat()
                               if (isCharKey) {
                                   val curLabel = if (letter && shiftMode > 0) up(k.label) else k.label
                                   showKeyPopup(box, curLabel, t)

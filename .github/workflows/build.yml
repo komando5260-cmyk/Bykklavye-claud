@@ -23,8 +23,8 @@ jobs:
                   applicationId = "com.umit.kalinklavye"
                   minSdk = 24
                   targetSdk = 34
-                  versionCode = 3
-                  versionName = "2.1"
+                  versionCode = 4
+                  versionName = "2.2"
               }
               compileOptions {
                   sourceCompatibility = JavaVersion.VERSION_17
@@ -378,8 +378,13 @@ jobs:
               private var lastShift = 0L
               private var panel = 0 // 0 tuşlar, 1 emoji, 2 pano, 3 hızlı ayarlar, 4 google, 5 düzenleme, 6 hazır metin, 7 AI paneli
               private var listening = false
+              private var micContinuous = false
               private var muted = false
               private var sr: SpeechRecognizer? = null
+              private var lastPartialText = ""
+              private val restartMicRun = Runnable {
+                  if (micContinuous) startSpeechSession()
+              }
 
               private val clips = ArrayList<String>()
               private val learned = HashMap<String, Int>()
@@ -562,7 +567,7 @@ jobs:
                   handler.removeCallbacksAndMessages(null)
                   try { keyPopup?.dismiss() } catch (_: Exception) {}
                   setMute(false)
-                  sr?.destroy()
+                  micContinuous = false; sr?.destroy()
                   KalinMouseService.instance?.hideCursor()
                   super.onDestroy()
               }
@@ -1827,16 +1832,26 @@ jobs:
                   }
               }
 
-              private fun micFinished() {
+              private fun stopMicCompletely() {
+                  micContinuous = false
                   listening = false
+                  handler.removeCallbacks(restartMicRun)
+                  try {
+                      if (lastPartialText.isNotEmpty()) {
+                          currentInputConnection?.finishComposingText()
+                          lastPartialText = ""
+                      }
+                      sr?.cancel()
+                  } catch (_: Exception) {
+                  }
                   handler.removeCallbacks(unmuteRun)
-                  handler.postDelayed(unmuteRun, 500)
+                  handler.postDelayed(unmuteRun, 250)
                   rebuild()
               }
 
               private fun toggleMic() {
-                  if (listening) {
-                      sr?.stopListening()
+                  if (micContinuous || listening) {
+                      stopMicCompletely()
                       return
                   }
                   if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
@@ -1847,6 +1862,15 @@ jobs:
                       Toast.makeText(this, "Bu telefonda ses tanıma servisi yok", Toast.LENGTH_LONG).show()
                       return
                   }
+                  micContinuous = true
+                  handler.removeCallbacks(unmuteRun)
+                  setMute(true)
+                  startSpeechSession()
+              }
+
+              private fun startSpeechSession() {
+                  if (!micContinuous) return
+                  lastPartialText = ""
                   val r = sr ?: SpeechRecognizer.createSpeechRecognizer(this).also { sr = it }
                   r.setRecognitionListener(object : RecognitionListener {
                       override fun onReadyForSpeech(p: Bundle?) {}
@@ -1854,26 +1878,61 @@ jobs:
                       override fun onRmsChanged(v: Float) {}
                       override fun onBufferReceived(b: ByteArray?) {}
                       override fun onEndOfSpeech() {}
-                      override fun onPartialResults(p: Bundle?) {}
                       override fun onEvent(t: Int, p: Bundle?) {}
-                      override fun onError(e: Int) { micFinished() }
+                      override fun onPartialResults(p: Bundle?) {
+                          if (!micContinuous) return
+                          val partial = p?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
+                          if (!partial.isNullOrBlank() && partial != lastPartialText) {
+                              lastPartialText = partial
+                              currentInputConnection?.setComposingText(partial, 1)
+                          }
+                      }
+                      override fun onError(e: Int) {
+                          if (lastPartialText.isNotEmpty()) {
+                              currentInputConnection?.commitText("$lastPartialText ", 1)
+                              lastPartialText = ""
+                          }
+                          if (micContinuous && (e == SpeechRecognizer.ERROR_NO_MATCH || e == SpeechRecognizer.ERROR_SPEECH_TIMEOUT)) {
+                              handler.removeCallbacks(restartMicRun)
+                              handler.postDelayed(restartMicRun, 60L)
+                          } else {
+                              stopMicCompletely()
+                          }
+                      }
                       override fun onResults(res: Bundle?) {
                           val text = res?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
-                          if (!text.isNullOrBlank()) {
-                              currentInputConnection?.commitText("$text ", 1)
+                          val finalStr = if (!text.isNullOrBlank()) text else lastPartialText
+                          if (finalStr.isNotBlank()) {
+                              currentInputConnection?.commitText("$finalStr ", 1)
                               typedBuf.setLength(0)
+                          } else {
+                              currentInputConnection?.finishComposingText()
                           }
-                          micFinished()
+                          lastPartialText = ""
+                          if (micContinuous) {
+                              handler.removeCallbacks(restartMicRun)
+                              handler.postDelayed(restartMicRun, 50L)
+                          } else {
+                              stopMicCompletely()
+                          }
                       }
                   })
-                  val i = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-                  i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                  i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, if (lang == 0) "tr-TR" else "en-US")
-                  handler.removeCallbacks(unmuteRun)
-                  setMute(true)
+                  val i = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                      putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                      putExtra(RecognizerIntent.EXTRA_LANGUAGE, if (lang == 0) "tr-TR" else "en-US")
+                      putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                      putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+                      putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 750L)
+                      putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 650L)
+                      putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 300L)
+                  }
                   listening = true
                   rebuild()
-                  r.startListening(i)
+                  try {
+                      r.startListening(i)
+                  } catch (_: Exception) {
+                      stopMicCompletely()
+                  }
               }
 
               private fun feedback() {
@@ -2223,7 +2282,7 @@ jobs:
                       return et
                   }
 
-                  col.addView(label("Kalın Klavye v2.1 (Turbo)", 26f, true))
+                  col.addView(label("Kalın Klavye v2.2 (Canlı Ses)", 26f, true))
                   col.addView(label("Sıfır gecikmeli yazma ve hızlanan silme motoru, tuş büyüteç balonu, canlı internet tahmini ve yapay zeka desteği."))
 
                   button("1. Klavyeyi etkinleştir") { startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) }

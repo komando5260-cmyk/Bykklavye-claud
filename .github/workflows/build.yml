@@ -72,23 +72,25 @@ jobs:
 
           import android.Manifest
           import android.content.ClipboardManager
-          import android.content.Intent
-          import android.content.pm.PackageManager
-          import android.os.Bundle
-          import android.speech.RecognitionListener
-          import android.speech.RecognizerIntent
-          import android.speech.SpeechRecognizer
-          import android.widget.Toast
           import android.content.Context
+          import android.content.Intent
           import android.content.SharedPreferences
+          import android.content.pm.PackageManager
           import android.graphics.Typeface
+          import android.graphics.drawable.Drawable
           import android.graphics.drawable.GradientDrawable
+          import android.graphics.drawable.LayerDrawable
           import android.inputmethodservice.InputMethodService
           import android.media.AudioManager
+          import android.os.Bundle
           import android.os.Handler
           import android.os.Looper
           import android.os.VibrationEffect
           import android.os.Vibrator
+          import android.speech.RecognitionListener
+          import android.speech.RecognizerIntent
+          import android.speech.SpeechRecognizer
+          import android.text.InputType
           import android.text.TextUtils
           import android.util.TypedValue
           import android.view.Gravity
@@ -96,25 +98,36 @@ jobs:
           import android.view.MotionEvent
           import android.view.View
           import android.view.inputmethod.EditorInfo
+          import android.widget.HorizontalScrollView
           import android.widget.LinearLayout
           import android.widget.ScrollView
           import android.widget.TextView
+          import android.widget.Toast
           import java.util.Locale
+          import kotlin.math.abs
 
-          class K(val label: String, val code: String, val w: Float = 1f, val special: Boolean = false)
+          class K(val label: String, val code: String, val w: Float = 1f, val special: Boolean = false, val long: String? = null)
 
           class KalinKlavyeService : InputMethodService() {
               private lateinit var prefs: SharedPreferences
               private lateinit var cm: ClipboardManager
+              private lateinit var am: AudioManager
               private val handler = Handler(Looper.getMainLooper())
               private var root: LinearLayout? = null
               private var symbols = false
-              private var shift = false
-              private var showClip = false
+              private var shiftMode = 0 // 0 kapalı, 1 tek harf, 2 caps lock
+              private var lastShift = 0L
+              private var panel = 0 // 0 tuşlar, 1 emoji, 2 pano, 3 hızlı ayarlar
               private var listening = false
+              private var muted = false
               private var sr: SpeechRecognizer? = null
               private val clips = ArrayList<String>()
               private val lang: Int get() = prefs.getInt("dil", 0)
+
+              private val emojis = ("😀 😃 😄 😁 😆 😅 😂 🤣 😊 😇 🙂 😉 😍 🥰 😘 😋 😛 😜 🤪 😎 🤩 🥳 😏 😒 😞 😔 😟 😕 🙁 😣 😖 😫 " +
+                  "😩 🥺 😢 😭 😤 😠 😡 🤬 🤯 😳 🥵 🥶 😱 😨 😰 😥 😓 🤗 🤔 🤭 🤫 😶 😐 😑 😬 🙄 😯 😦 😧 😮 😲 🥱 😴 " +
+                  "🤤 😪 😵 🤐 🥴 🤢 🤮 🤧 😷 🤒 🤕 🤑 🤠 😈 👿 💀 👻 👽 🤖 💩 👍 👎 👌 ✌️ 🤞 🤟 🤘 🤙 👈 👉 👆 👇 ☝️ " +
+                  "👏 🙌 👐 🤝 🙏 💪 ❤️ 🧡 💛 💚 💙 💜 🖤 🤍 💔 💕 💞 💯 🔥 ⭐ ✨ 🎉 🎁 ☕ 🍕 🍔 🌹 ☀️ 🌙 ⚡ 🇹🇷").split(" ")
 
               private val clipListener = ClipboardManager.OnPrimaryClipChangedListener { readClip() }
               private val repeat = object : Runnable {
@@ -123,11 +136,13 @@ jobs:
                       handler.postDelayed(this, 50)
                   }
               }
+              private val unmuteRun = Runnable { setMute(false) }
 
               override fun onCreate() {
                   super.onCreate()
                   prefs = getSharedPreferences("ayar", MODE_PRIVATE)
                   cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                  am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
                   val saved = prefs.getString("pano", "") ?: ""
                   clips.addAll(saved.split("\u0001").filter { it.isNotBlank() })
                   cm.addPrimaryClipChangedListener(clipListener)
@@ -135,6 +150,7 @@ jobs:
 
               override fun onDestroy() {
                   cm.removePrimaryClipChangedListener(clipListener)
+                  setMute(false)
                   sr?.destroy()
                   super.onDestroy()
               }
@@ -149,14 +165,54 @@ jobs:
 
               override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
                   super.onStartInputView(info, restarting)
-                  symbols = false
-                  shift = false
-                  showClip = false
+                  val cls = (info?.inputType ?: 0) and InputType.TYPE_MASK_CLASS
+                  symbols = cls == InputType.TYPE_CLASS_NUMBER || cls == InputType.TYPE_CLASS_PHONE
+                  panel = 0
                   listening = false
+                  shiftMode = 0
+                  handler.removeCallbacks(unmuteRun)
+                  setMute(false)
                   readClip()
+                  val ic = currentInputConnection
+                  if (ic != null) autoShift(ic)
                   build()
               }
 
+              // ---------- yardımcılar ----------
+              private fun bool(k: String, d: Boolean) = prefs.getBoolean(k, d)
+              private fun dp(x: Int) = (x * resources.displayMetrics.density).toInt()
+              private fun up(s: String) = s.uppercase(if (lang == 0) Locale("tr", "TR") else Locale.ENGLISH)
+              private fun rebuild() { handler.post { build() } }
+              private fun theme() = Temalar.renk[prefs.getInt("tema", 0).coerceIn(0, Temalar.renk.size - 1)]
+
+              private fun lp(w: Float, hdp: Int): LinearLayout.LayoutParams {
+                  val p = LinearLayout.LayoutParams(0, dp(hdp), w)
+                  p.setMargins(dp(2), dp(3), dp(2), dp(3))
+                  return p
+              }
+
+              private fun mix(c: Int, k: Float): Int {
+                  val r = (((c shr 16) and 0xFF) * (1 - k)).toInt()
+                  val g = (((c shr 8) and 0xFF) * (1 - k)).toInt()
+                  val b = ((c and 0xFF) * (1 - k)).toInt()
+                  return (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+              }
+
+              private fun shape(color: Int, shadow: Boolean): Drawable {
+                  val rad = dp(prefs.getInt("kose", 10)).toFloat()
+                  val top = GradientDrawable()
+                  top.cornerRadius = rad
+                  top.setColor(color)
+                  if (!shadow) return top
+                  val bot = GradientDrawable()
+                  bot.cornerRadius = rad
+                  bot.setColor(mix(color, 0.35f))
+                  val ld = LayerDrawable(arrayOf<Drawable>(bot, top))
+                  ld.setLayerInset(1, 0, 0, 0, dp(2))
+                  return ld
+              }
+
+              // ---------- pano ----------
               private fun readClip() {
                   try {
                       val t = cm.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()
@@ -174,20 +230,17 @@ jobs:
                   prefs.edit().putString("pano", clips.joinToString("\u0001")).apply()
               }
 
-              private fun dp(x: Int) = (x * resources.displayMetrics.density).toInt()
-              private fun up(s: String) = s.uppercase(if (lang == 0) Locale("tr", "TR") else Locale.ENGLISH)
-              private fun rebuild() { handler.post { build() } }
-
+              // ---------- düzen ----------
               private fun layout(): List<List<K>> {
                   val bottom = listOf(
-                      K(if (symbols) "ABC" else "?123", "SYM", 1.5f, true),
-                      K(if (lang == 0) "TR" else "EN", "LANG", 1f, true),
-                      K("📋", "CLIP", 1f, true),
+                      K(if (symbols) "ABC" else "?123", "SYM", 1.3f, true),
+                      K(if (lang == 0) "TR" else "EN", "LANG", 1f, true, "#SET"),
+                      K("😊", "EMOJI", 1f, true),
                       K(if (listening) "🔴" else "🎤", "MIC", 1f, true),
-                      K(",", ","),
+                      K(",", ",", 1f, false, "#SET"),
                       K(if (lang == 0) "Türkçe" else "English", "SPACE", 3f),
                       K(".", "."),
-                      K("⏎", "ENTER", 1.5f, true)
+                      K("⏎", "ENTER", 1.3f, true)
                   )
                   if (symbols) {
                       return listOf(
@@ -197,31 +250,43 @@ jobs:
                           bottom
                       )
                   }
+                  val numRow = bool("rakam_satiri", false)
+                  val uzun = bool("uzun_rakam", true) && !numRow
+                  fun letters(s: String, digits: Boolean): List<K> =
+                      s.mapIndexed { i, c -> K("$c", "$c", 1f, false, if (digits && uzun && i < 10) "${(i + 1) % 10}" else null) }
                   val r1 = if (lang == 0) "qwertyuıopğü" else "qwertyuiop"
                   val r2 = if (lang == 0) "asdfghjklşi" else "asdfghjkl"
                   val r3 = if (lang == 0) "zxcvbnmöç" else "zxcvbnm"
-                  val l2 = r2.map { K("$it", "$it") }
+                  val l2 = letters(r2, false)
                   val row2 = if (lang == 0) l2 else listOf(K("", "PAD", 0.5f)) + l2 + K("", "PAD", 0.5f)
-                  return listOf(
-                      r1.map { K("$it", "$it") },
-                      row2,
-                      listOf(K(if (shift) "⬆" else "⇧", "SHIFT", 1.5f, true)) + r3.map { K("$it", "$it") } + K("⌫", "DEL", 1.5f, true),
-                      bottom
-                  )
+                  val shiftLabel = if (shiftMode == 0) "⇧" else if (shiftMode == 1) "⬆" else "⇪"
+                  val rows = ArrayList<List<K>>()
+                  if (numRow) rows.add("1234567890".map { K("$it", "$it") })
+                  rows.add(letters(r1, true))
+                  rows.add(row2)
+                  rows.add(listOf(K(shiftLabel, "SHIFT", 1.5f, true)) + letters(r3, false) + K("⌫", "DEL", 1.5f, true))
+                  rows.add(bottom)
+                  return rows
               }
 
               private fun build() {
                   val r = root ?: return
                   r.removeAllViews()
-                  val t = Temalar.renk[prefs.getInt("tema", 0).coerceIn(0, Temalar.renk.size - 1)]
+                  val t = theme()
                   val h = prefs.getInt("yuk", 56)
-                  val bold = prefs.getBoolean("kalin", true)
                   r.setBackgroundColor(t[0])
-                  r.setPadding(dp(3), dp(6), dp(3), dp(6))
-                  if (showClip) {
-                      buildClip(r, t, h)
+                  val extra = (resources.displayMetrics.widthPixels * 0.18f).toInt()
+                  val one = prefs.getInt("tek_el", 0)
+                  r.setPadding(dp(4) + (if (one == 2) extra else 0), dp(6), dp(4) + (if (one == 1) extra else 0), dp(8))
+                  if (panel == 1 || panel == 2) {
+                      buildPanel(r, t, h)
                       return
                   }
+                  if (panel == 3) {
+                      buildQuick(r, t, h)
+                      return
+                  }
+                  val bold = bool("kalin", true)
                   for (row in layout()) {
                       val lr = LinearLayout(this)
                       lr.orientation = LinearLayout.HORIZONTAL
@@ -231,38 +296,70 @@ jobs:
               }
 
               private fun keyView(k: K, t: IntArray, h: Int, bold: Boolean): View {
-                  val lp = LinearLayout.LayoutParams(0, dp(h), k.w)
-                  lp.setMargins(dp(2), dp(3), dp(2), dp(3))
+                  val params = lp(k.w, h)
                   if (k.code == "PAD") {
                       val v = View(this)
-                      v.layoutParams = lp
+                      v.layoutParams = params
                       v.visibility = View.INVISIBLE
                       return v
                   }
                   val v = TextView(this)
-                  v.layoutParams = lp
+                  v.layoutParams = params
                   val letter = k.code.length == 1 && k.code[0].isLetter()
-                  v.text = if (letter && shift) up(k.label) else k.label
+                  v.text = if (letter && shiftMode > 0) up(k.label) else k.label
                   v.gravity = Gravity.CENTER
-                  v.setTextColor(t[2])
-                  v.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (k.code == "SPACE") 14f else if (bold) 24f else 20f)
+                  val accent = k.code == "ENTER" || (k.code == "SHIFT" && shiftMode > 0) || (k.code == "MIC" && listening)
+                  v.setTextColor(if (accent) 0xFFFFFFFF.toInt() else t[2])
+                  val size = if (k.code == "SPACE") 13f else if (k.special) 18f else if (bold) 24f else 20f
+                  v.setTextSize(TypedValue.COMPLEX_UNIT_SP, size)
                   v.typeface = if (bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
-                  val bg = GradientDrawable()
-                  bg.cornerRadius = dp(8).toFloat()
-                  bg.setColor(if (k.special || (k.code == "SHIFT" && shift)) t[3] else t[1])
-                  if (bold) bg.setStroke(dp(2), t[3])
-                  v.background = bg
+                  val fill = if (accent) t[4] else if (k.special) t[3] else t[1]
+                  v.background = shape(fill, true)
+
+                  var downX = 0f
+                  var moved = false
+                  var longDone = false
+                  val longRun = Runnable {
+                      longDone = true
+                      v.alpha = 1f
+                      feedback()
+                      doLong(k.long ?: "")
+                  }
                   v.setOnTouchListener { _, e ->
                       when (e.action) {
                           MotionEvent.ACTION_DOWN -> {
                               v.alpha = 0.6f
+                              downX = e.rawX
+                              moved = false
+                              longDone = false
                               feedback()
-                              press(k.code)
-                              if (k.code == "DEL") handler.postDelayed(repeat, 400)
+                              if (k.long != null) {
+                                  handler.postDelayed(longRun, 350)
+                              } else if (k.code != "SPACE") {
+                                  press(k.code)
+                                  if (k.code == "DEL") handler.postDelayed(repeat, 400)
+                              }
                           }
-                          MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                          MotionEvent.ACTION_MOVE -> {
+                              if (k.code == "SPACE") {
+                                  val dx = e.rawX - downX
+                                  if (abs(dx) > dp(18)) {
+                                      moved = true
+                                      sendDownUpKeyEvents(if (dx > 0) KeyEvent.KEYCODE_DPAD_RIGHT else KeyEvent.KEYCODE_DPAD_LEFT)
+                                      downX = e.rawX
+                                  }
+                              }
+                          }
+                          MotionEvent.ACTION_UP -> {
                               v.alpha = 1f
                               handler.removeCallbacks(repeat)
+                              handler.removeCallbacks(longRun)
+                              if ((k.code == "SPACE" && !moved) || (k.long != null && !longDone)) press(k.code)
+                          }
+                          MotionEvent.ACTION_CANCEL -> {
+                              v.alpha = 1f
+                              handler.removeCallbacks(repeat)
+                              handler.removeCallbacks(longRun)
                           }
                       }
                       true
@@ -270,36 +367,98 @@ jobs:
                   return v
               }
 
+              private fun doLong(l: String) {
+                  if (l == "#SET") {
+                      panel = 3
+                      rebuild()
+                  } else {
+                      currentInputConnection?.commitText(l, 1)
+                  }
+              }
+
+              // ---------- tuş işleme ----------
+              private fun autoShift(ic: android.view.inputmethod.InputConnection) {
+                  if (!bool("oto_buyuk", true) || shiftMode == 2 || symbols) return
+                  val ei = currentInputEditorInfo ?: return
+                  shiftMode = if (ic.getCursorCapsMode(ei.inputType) != 0) 1 else 0
+              }
+
               private fun press(code: String) {
                   val ic = currentInputConnection ?: return
+                  val old = shiftMode
+                  var typed = false
+                  var need = false
                   when (code) {
                       "DEL" -> {
                           val sel = ic.getSelectedText(0)
                           if (sel != null && sel.isNotEmpty()) ic.commitText("", 1) else ic.deleteSurroundingText(1, 0)
+                          typed = true
                       }
-                      "SHIFT" -> { shift = !shift; rebuild() }
-                      "SYM" -> { symbols = !symbols; rebuild() }
-                      "LANG" -> { prefs.edit().putInt("dil", 1 - lang).apply(); rebuild() }
-                      "CLIP" -> { showClip = true; rebuild() }
-                      "MIC" -> toggleMic()
-                      "SPACE" -> ic.commitText(" ", 1)
+                      "SHIFT" -> {
+                          val now = System.currentTimeMillis()
+                          shiftMode = if (shiftMode == 2) 0 else if (shiftMode == 1 && now - lastShift < 400) 2 else if (shiftMode == 1) 0 else 1
+                          lastShift = now
+                          need = true
+                      }
+                      "SYM" -> { symbols = !symbols; need = true }
+                      "LANG" -> { prefs.edit().putInt("dil", 1 - lang).apply(); rebuild(); return }
+                      "EMOJI" -> { panel = 1; rebuild(); return }
+                      "MIC" -> { toggleMic(); return }
+                      "SPACE" -> { ic.commitText(" ", 1); typed = true }
                       "ENTER" -> {
                           val info = currentInputEditorInfo
-                          val a = info.imeOptions and EditorInfo.IME_MASK_ACTION
-                          if (a != EditorInfo.IME_ACTION_NONE && a != EditorInfo.IME_ACTION_UNSPECIFIED &&
+                          val a = if (info != null) info.imeOptions and EditorInfo.IME_MASK_ACTION else EditorInfo.IME_ACTION_NONE
+                          if (info != null && a != EditorInfo.IME_ACTION_NONE && a != EditorInfo.IME_ACTION_UNSPECIFIED &&
                               (info.imeOptions and EditorInfo.IME_FLAG_NO_ENTER_ACTION) == 0
                           ) ic.performEditorAction(a) else sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER)
+                          typed = true
                       }
                       else -> {
                           var s = code
-                          if (shift && !symbols && code.length == 1 && code[0].isLetter()) {
+                          if (shiftMode > 0 && !symbols && code.length == 1 && code[0].isLetter()) {
                               s = up(code)
-                              shift = false
-                              rebuild()
+                              if (shiftMode == 1) shiftMode = 0
                           }
                           ic.commitText(s, 1)
+                          typed = true
                       }
                   }
+                  if (typed) autoShift(ic)
+                  if (need || shiftMode != old) rebuild()
+              }
+
+              // ---------- sesle yazma ----------
+              private fun setMute(on: Boolean) {
+                  if (on) {
+                      if (bool("mic_ses", false) || muted) return
+                      try {
+                          if (am.isStreamMute(AudioManager.STREAM_MUSIC)) return
+                          am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_MUTE, 0)
+                          muted = true
+                      } catch (e: Exception) {
+                      }
+                      try {
+                          am.adjustStreamVolume(AudioManager.STREAM_NOTIFICATION, AudioManager.ADJUST_MUTE, 0)
+                      } catch (e: Exception) {
+                      }
+                  } else if (muted) {
+                      try {
+                          am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, 0)
+                      } catch (e: Exception) {
+                      }
+                      try {
+                          am.adjustStreamVolume(AudioManager.STREAM_NOTIFICATION, AudioManager.ADJUST_UNMUTE, 0)
+                      } catch (e: Exception) {
+                      }
+                      muted = false
+                  }
+              }
+
+              private fun micFinished() {
+                  listening = false
+                  handler.removeCallbacks(unmuteRun)
+                  handler.postDelayed(unmuteRun, 500)
+                  rebuild()
               }
 
               private fun toggleMic() {
@@ -324,99 +483,221 @@ jobs:
                       override fun onEndOfSpeech() {}
                       override fun onPartialResults(p: Bundle?) {}
                       override fun onEvent(t: Int, p: Bundle?) {}
-                      override fun onError(e: Int) {
-                          listening = false
-                          rebuild()
-                      }
+                      override fun onError(e: Int) { micFinished() }
                       override fun onResults(res: Bundle?) {
                           val text = res?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
                           if (!text.isNullOrBlank()) currentInputConnection?.commitText("$text ", 1)
-                          listening = false
-                          rebuild()
+                          micFinished()
                       }
                   })
                   val i = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
                   i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                   i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, if (lang == 0) "tr-TR" else "en-US")
+                  handler.removeCallbacks(unmuteRun)
+                  setMute(true)
                   listening = true
                   rebuild()
                   r.startListening(i)
               }
 
               private fun feedback() {
-                  if (prefs.getBoolean("titresim", true)) {
+                  if (bool("titresim", true)) {
                       try {
                           val vb = getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
-                          vb.vibrate(VibrationEffect.createOneShot(18, VibrationEffect.DEFAULT_AMPLITUDE))
+                          vb.vibrate(VibrationEffect.createOneShot(prefs.getInt("tit_ms", 18).toLong(), VibrationEffect.DEFAULT_AMPLITUDE))
                       } catch (e: Exception) {
                       }
                   }
-                  if (prefs.getBoolean("ses", false)) {
+                  if (bool("ses", false)) {
                       try {
-                          (getSystemService(Context.AUDIO_SERVICE) as AudioManager).playSoundEffect(AudioManager.FX_KEYPRESS_STANDARD)
+                          am.playSoundEffect(AudioManager.FX_KEYPRESS_STANDARD)
                       } catch (e: Exception) {
                       }
                   }
               }
 
-              private fun btn(text: String, t: IntArray, onClick: () -> Unit): TextView {
+              // ---------- paneller ----------
+              private fun chip(text: String, t: IntArray, on: Boolean, size: Float = 15f, click: () -> Unit): TextView {
                   val v = TextView(this)
                   v.text = text
                   v.gravity = Gravity.CENTER
-                  v.setTextColor(t[2])
-                  v.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+                  v.setTextColor(if (on) 0xFFFFFFFF.toInt() else t[2])
+                  v.setTextSize(TypedValue.COMPLEX_UNIT_SP, size)
                   v.typeface = Typeface.DEFAULT_BOLD
-                  val bg = GradientDrawable()
-                  bg.cornerRadius = dp(8).toFloat()
-                  bg.setColor(t[3])
-                  v.background = bg
-                  v.setOnClickListener { feedback(); onClick() }
+                  v.background = shape(if (on) t[4] else t[3], true)
+                  v.setOnClickListener { feedback(); click() }
                   return v
               }
 
-              private fun buildClip(r: LinearLayout, t: IntArray, h: Int) {
+              private fun title(s: String, t: IntArray): TextView {
+                  val v = TextView(this)
+                  v.text = s
+                  v.setTextColor(t[2])
+                  v.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                  v.typeface = Typeface.DEFAULT_BOLD
+                  v.setPadding(dp(6), dp(8), dp(6), dp(2))
+                  return v
+              }
+
+              private fun buildPanel(r: LinearLayout, t: IntArray, h: Int) {
+                  val bh = (h * 0.85f).toInt()
                   val top = LinearLayout(this)
                   top.orientation = LinearLayout.HORIZONTAL
-                  val lp = LinearLayout.LayoutParams(0, dp(h), 1f)
-                  lp.setMargins(dp(2), dp(3), dp(2), dp(3))
-                  top.addView(btn("⬅ Klavye", t) { showClip = false; rebuild() }, lp)
-                  top.addView(btn("Temizle", t) { clips.clear(); saveClips(); rebuild() }, LinearLayout.LayoutParams(lp))
+                  top.addView(chip("⬅", t, false) { panel = 0; rebuild() }, lp(0.8f, bh))
+                  top.addView(chip("😊 Emoji", t, panel == 1) { panel = 1; rebuild() }, lp(1.4f, bh))
+                  top.addView(chip("📋 Pano", t, panel == 2) { panel = 2; rebuild() }, lp(1.4f, bh))
+                  if (panel == 2) top.addView(chip("🗑", t, false) { clips.clear(); saveClips(); rebuild() }, lp(0.8f, bh))
                   r.addView(top)
                   val col = LinearLayout(this)
                   col.orientation = LinearLayout.VERTICAL
-                  if (clips.isEmpty()) {
-                      val e = TextView(this)
-                      e.text = "Pano boş. Bir yazıyı kopyalayınca burada görünür."
-                      e.setTextColor(t[2])
-                      e.setPadding(dp(12), dp(12), dp(12), dp(12))
-                      col.addView(e)
-                  }
-                  for (c in clips) {
-                      val it = TextView(this)
-                      it.text = c
-                      it.maxLines = 2
-                      it.ellipsize = TextUtils.TruncateAt.END
-                      it.setTextColor(t[2])
-                      it.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
-                      it.setPadding(dp(12), dp(12), dp(12), dp(12))
-                      val bg = GradientDrawable()
-                      bg.cornerRadius = dp(8).toFloat()
-                      bg.setColor(t[1])
-                      it.background = bg
-                      val l = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
-                      l.setMargins(dp(2), dp(3), dp(2), dp(3))
-                      it.layoutParams = l
-                      it.setOnClickListener {
-                          feedback()
-                          currentInputConnection?.commitText(c, 1)
-                          showClip = false
-                          rebuild()
+                  if (panel == 1) {
+                      for (row in emojis.chunked(8)) {
+                          val lr = LinearLayout(this)
+                          lr.orientation = LinearLayout.HORIZONTAL
+                          for (e in row) {
+                              val c = TextView(this)
+                              c.text = e
+                              c.gravity = Gravity.CENTER
+                              c.setTextSize(TypedValue.COMPLEX_UNIT_SP, 26f)
+                              c.layoutParams = LinearLayout.LayoutParams(0, dp(46), 1f)
+                              c.setOnClickListener {
+                                  feedback()
+                                  currentInputConnection?.commitText(e, 1)
+                              }
+                              lr.addView(c)
+                          }
+                          for (i in row.size until 8) lr.addView(View(this), LinearLayout.LayoutParams(0, dp(46), 1f))
+                          col.addView(lr)
                       }
-                      col.addView(it)
+                  } else {
+                      if (clips.isEmpty()) {
+                          val e = TextView(this)
+                          e.text = "Pano boş. Bir yazıyı kopyalayınca burada görünür."
+                          e.setTextColor(t[2])
+                          e.setPadding(dp(12), dp(12), dp(12), dp(12))
+                          col.addView(e)
+                      }
+                      for (c in clips) {
+                          val tv = TextView(this)
+                          tv.text = c
+                          tv.maxLines = 2
+                          tv.ellipsize = TextUtils.TruncateAt.END
+                          tv.setTextColor(t[2])
+                          tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+                          tv.setPadding(dp(12), dp(12), dp(12), dp(12))
+                          tv.background = shape(t[1], true)
+                          val l = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                          l.setMargins(dp(2), dp(3), dp(2), dp(3))
+                          tv.layoutParams = l
+                          tv.setOnClickListener {
+                              feedback()
+                              currentInputConnection?.commitText(c, 1)
+                              panel = 0
+                              rebuild()
+                          }
+                          col.addView(tv)
+                      }
                   }
                   val sv = ScrollView(this)
                   sv.addView(col)
-                  r.addView(sv, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(h * 3)))
+                  r.addView(sv, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(h * 4)))
+              }
+
+              private fun buildQuick(r: LinearLayout, t: IntArray, h: Int) {
+                  val bh = (h * 0.85f).toInt()
+                  val top = LinearLayout(this)
+                  top.orientation = LinearLayout.HORIZONTAL
+                  top.addView(chip("⬅ Klavye", t, false) { panel = 0; rebuild() }, lp(1f, bh))
+                  top.addView(chip("⚙ Tüm ayarlar", t, false) {
+                      val i = Intent(this, MainActivity::class.java)
+                      i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                      startActivity(i)
+                  }, lp(1.4f, bh))
+                  r.addView(top)
+
+                  val col = LinearLayout(this)
+                  col.orientation = LinearLayout.VERTICAL
+                  col.addView(title("Tema", t))
+                  val hs = HorizontalScrollView(this)
+                  val tr = LinearLayout(this)
+                  tr.orientation = LinearLayout.HORIZONTAL
+                  val cur = prefs.getInt("tema", 0)
+                  for (i in Temalar.adlar.indices) {
+                      val c = Temalar.renk[i]
+                      val v = TextView(this)
+                      v.text = (if (i == cur) "✓ " else "") + Temalar.adlar[i]
+                      v.gravity = Gravity.CENTER
+                      v.setTextColor(c[2])
+                      v.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                      v.typeface = Typeface.DEFAULT_BOLD
+                      v.background = shape(c[1], true)
+                      val p = LinearLayout.LayoutParams(dp(92), dp(44))
+                      p.setMargins(dp(3), dp(3), dp(3), dp(3))
+                      v.layoutParams = p
+                      v.setOnClickListener {
+                          prefs.edit().putInt("tema", i).apply()
+                          rebuild()
+                      }
+                      tr.addView(v)
+                  }
+                  hs.addView(tr)
+                  col.addView(hs)
+
+                  col.addView(title("Seçenekler", t))
+                  val opts = listOf(
+                      Triple("Titreşim", "titresim", true),
+                      Triple("Tuş sesi", "ses", false),
+                      Triple("Mikrofon sesi", "mic_ses", false),
+                      Triple("Kalın yazı", "kalin", true),
+                      Triple("Rakam satırı", "rakam_satiri", false),
+                      Triple("Uzun basınca rakam", "uzun_rakam", true),
+                      Triple("Oto büyük harf", "oto_buyuk", true)
+                  )
+                  for (pair in opts.chunked(2)) {
+                      val lr = LinearLayout(this)
+                      lr.orientation = LinearLayout.HORIZONTAL
+                      for (o in pair) {
+                          val on = bool(o.second, o.third)
+                          lr.addView(chip((if (on) "✓ " else "✗ ") + o.first, t, on, 14f) {
+                              prefs.edit().putBoolean(o.second, !on).apply()
+                              rebuild()
+                          }, lp(1f, 44))
+                      }
+                      if (pair.size == 1) lr.addView(View(this), lp(1f, 44))
+                      col.addView(lr)
+                  }
+                  val one = prefs.getInt("tek_el", 0)
+                  val adlar = listOf("Kapalı", "Sol", "Sağ")
+                  val lr2 = LinearLayout(this)
+                  lr2.orientation = LinearLayout.HORIZONTAL
+                  lr2.addView(chip("Tek el modu: " + adlar[one], t, one != 0, 14f) {
+                      prefs.edit().putInt("tek_el", (one + 1) % 3).apply()
+                      rebuild()
+                  }, lp(1f, 44))
+                  col.addView(lr2)
+
+                  col.addView(title("Tuş yüksekliği", t))
+                  val lr3 = LinearLayout(this)
+                  lr3.orientation = LinearLayout.HORIZONTAL
+                  lr3.addView(chip("−", t, false, 20f) {
+                      prefs.edit().putInt("yuk", (h - 4).coerceAtLeast(40)).apply()
+                      rebuild()
+                  }, lp(1f, 44))
+                  val lab = TextView(this)
+                  lab.text = "$h"
+                  lab.gravity = Gravity.CENTER
+                  lab.setTextColor(t[2])
+                  lab.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+                  lr3.addView(lab, lp(1f, 44))
+                  lr3.addView(chip("+", t, false, 20f) {
+                      prefs.edit().putInt("yuk", (h + 4).coerceAtMost(80)).apply()
+                      rebuild()
+                  }, lp(1f, 44))
+                  col.addView(lr3)
+
+                  val sv = ScrollView(this)
+                  sv.addView(col)
+                  r.addView(sv, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(h * 4)))
               }
           }
           KLV_EOF
@@ -424,8 +705,8 @@ jobs:
           cat > app/src/main/java/com/umit/kalinklavye/MainActivity.kt <<'KLV_EOF'
           package com.umit.kalinklavye
 
-          import android.app.Activity
           import android.Manifest
+          import android.app.Activity
           import android.content.Intent
           import android.graphics.Typeface
           import android.os.Bundle
@@ -460,27 +741,51 @@ jobs:
                       return t
                   }
 
+                  fun button(s: String, onClick: () -> Unit): Button {
+                      val b = Button(this)
+                      b.text = s
+                      b.setOnClickListener { onClick() }
+                      col.addView(b)
+                      return b
+                  }
+
+                  fun sw(text: String, key: String, def: Boolean) {
+                      val s = Switch(this)
+                      s.text = text
+                      s.textSize = 16f
+                      s.isChecked = p.getBoolean(key, def)
+                      s.setPadding(0, dp(10), 0, dp(10))
+                      s.setOnCheckedChangeListener { _, c -> p.edit().putBoolean(key, c).apply() }
+                      col.addView(s)
+                  }
+
+                  fun seek(title: String, key: String, min: Int, max: Int, def: Int) {
+                      val tv = label(title + ": " + p.getInt(key, def))
+                      val sb = SeekBar(this)
+                      sb.max = max - min
+                      sb.progress = p.getInt(key, def) - min
+                      sb.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                          override fun onProgressChanged(s: SeekBar?, v: Int, u: Boolean) {
+                              p.edit().putInt(key, v + min).apply()
+                              tv.text = title + ": " + (v + min)
+                          }
+                          override fun onStartTrackingTouch(s: SeekBar?) {}
+                          override fun onStopTrackingTouch(s: SeekBar?) {}
+                      })
+                      col.addView(tv)
+                      col.addView(sb)
+                  }
+
                   col.addView(label("Kalın Klavye", 26f, true))
                   col.addView(label("Tüm premium özellikler açık."))
 
-                  val b1 = Button(this)
-                  b1.text = "1. Klavyeyi etkinleştir"
-                  b1.setOnClickListener { startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) }
-                  col.addView(b1)
-
-                  val b2 = Button(this)
-                  b2.text = "2. Klavyeyi seç"
-                  b2.setOnClickListener {
+                  button("1. Klavyeyi etkinleştir") { startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) }
+                  button("2. Klavyeyi seç") {
                       (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).showInputMethodPicker()
                   }
-                  col.addView(b2)
-
-                  val b3 = Button(this)
-                  b3.text = "3. Sesle yazma için mikrofon izni ver"
-                  b3.setOnClickListener {
+                  button("3. Sesle yazma için mikrofon izni ver") {
                       requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
                   }
-                  col.addView(b3)
 
                   col.addView(label("Tema ve renk", 18f, true))
                   for (i in Temalar.adlar.indices) {
@@ -495,31 +800,32 @@ jobs:
                       col.addView(b)
                   }
 
-                  col.addView(label("Tuş yüksekliği", 18f, true))
-                  val sb = SeekBar(this)
-                  sb.max = 40
-                  sb.progress = p.getInt("yuk", 56) - 40
-                  sb.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                      override fun onProgressChanged(s: SeekBar?, v: Int, u: Boolean) {
-                          p.edit().putInt("yuk", v + 40).apply()
-                      }
-                      override fun onStartTrackingTouch(s: SeekBar?) {}
-                      override fun onStopTrackingTouch(s: SeekBar?) {}
-                  })
-                  col.addView(sb)
-
-                  fun sw(text: String, key: String, def: Boolean) {
-                      val s = Switch(this)
-                      s.text = text
-                      s.textSize = 16f
-                      s.isChecked = p.getBoolean(key, def)
-                      s.setPadding(0, dp(10), 0, dp(10))
-                      s.setOnCheckedChangeListener { _, c -> p.edit().putBoolean(key, c).apply() }
-                      col.addView(s)
-                  }
+                  col.addView(label("Görünüm", 18f, true))
+                  seek("Tuş yüksekliği", "yuk", 40, 80, 56)
+                  seek("Tuş köşe yuvarlaklığı", "kose", 0, 20, 10)
                   sw("Kalın ve büyük yazı", "kalin", true)
+
+                  val tekEl = listOf("Kapalı", "Sol el", "Sağ el")
+                  val bt = button("Tek el modu: " + tekEl[p.getInt("tek_el", 0)]) {}
+                  bt.setOnClickListener {
+                      val n = (p.getInt("tek_el", 0) + 1) % 3
+                      p.edit().putInt("tek_el", n).apply()
+                      bt.text = "Tek el modu: " + tekEl[n]
+                  }
+
+                  col.addView(label("Ses ve titreşim", 18f, true))
                   sw("Titreşim", "titresim", true)
+                  seek("Titreşim şiddeti (ms)", "tit_ms", 5, 50, 18)
                   sw("Tuş sesi", "ses", false)
+                  sw("Sesle yazarken çıkan 'drink' sesi", "mic_ses", false)
+
+                  col.addView(label("Yazma", 18f, true))
+                  sw("Üstte rakam satırı", "rakam_satiri", false)
+                  sw("Üst sıra harflere uzun basınca rakam", "uzun_rakam", true)
+                  sw("Cümle başında otomatik büyük harf", "oto_buyuk", true)
+
+                  col.addView(label("İpuçları", 18f, true))
+                  col.addView(label("• Virgüle veya TR/EN tuşuna uzun bas: hızlı ayarlar\n• Boşluk çubuğunda parmağını kaydır: imleci taşır\n• Shift'e çift dokun: Caps Lock\n• 😊 tuşu: emoji ve pano geçmişi\n• 🎤 tuşu: sesle yazma", 14f))
 
                   col.addView(label("Deneme alanı", 18f, true))
                   val et = EditText(this)
@@ -537,14 +843,18 @@ jobs:
           package com.umit.kalinklavye
 
           object Temalar {
-              val adlar = listOf("Koyu", "Açık", "Mavi", "Turuncu", "Yeşil")
-              // [arka plan, tuş, yazı, özel tuş]
+              val adlar = listOf("Koyu", "AMOLED", "Açık", "Mavi", "Turuncu", "Yeşil", "Mor", "Pembe", "Kırmızı")
+              // [arka plan, tuş, yazı, özel tuş, vurgu]
               val renk = listOf(
-                  intArrayOf(0xFF1B1B1F.toInt(), 0xFF3A3A42.toInt(), 0xFFFFFFFF.toInt(), 0xFF55555F.toInt()),
-                  intArrayOf(0xFFD8DADF.toInt(), 0xFFFFFFFF.toInt(), 0xFF000000.toInt(), 0xFFB8BCC4.toInt()),
-                  intArrayOf(0xFF0D2B52.toInt(), 0xFF1E5AA8.toInt(), 0xFFFFFFFF.toInt(), 0xFF2F7BD6.toInt()),
-                  intArrayOf(0xFF3B1F0A.toInt(), 0xFFE07B1A.toInt(), 0xFFFFFFFF.toInt(), 0xFFB85A00.toInt()),
-                  intArrayOf(0xFF0F2A1B.toInt(), 0xFF1F8A4C.toInt(), 0xFFFFFFFF.toInt(), 0xFF166B3A.toInt())
+                  intArrayOf(0xFF1B1B1F.toInt(), 0xFF3A3A42.toInt(), 0xFFFFFFFF.toInt(), 0xFF55555F.toInt(), 0xFF3B82F6.toInt()),
+                  intArrayOf(0xFF000000.toInt(), 0xFF1A1A1A.toInt(), 0xFFFFFFFF.toInt(), 0xFF2E2E2E.toInt(), 0xFF22C55E.toInt()),
+                  intArrayOf(0xFFD8DADF.toInt(), 0xFFFFFFFF.toInt(), 0xFF000000.toInt(), 0xFFB8BCC4.toInt(), 0xFF2563EB.toInt()),
+                  intArrayOf(0xFF0D2B52.toInt(), 0xFF1E5AA8.toInt(), 0xFFFFFFFF.toInt(), 0xFF2F7BD6.toInt(), 0xFFE8590C.toInt()),
+                  intArrayOf(0xFF3B1F0A.toInt(), 0xFFE07B1A.toInt(), 0xFFFFFFFF.toInt(), 0xFFB85A00.toInt(), 0xFF2563EB.toInt()),
+                  intArrayOf(0xFF0F2A1B.toInt(), 0xFF1F8A4C.toInt(), 0xFFFFFFFF.toInt(), 0xFF166B3A.toInt(), 0xFF7C3AED.toInt()),
+                  intArrayOf(0xFF1E1033.toInt(), 0xFF5B2EA6.toInt(), 0xFFFFFFFF.toInt(), 0xFF7A45CC.toInt(), 0xFFEC4899.toInt()),
+                  intArrayOf(0xFF3A0F27.toInt(), 0xFFD6336C.toInt(), 0xFFFFFFFF.toInt(), 0xFFA61E4D.toInt(), 0xFF7C3AED.toInt()),
+                  intArrayOf(0xFF2B0A0A.toInt(), 0xFFC92A2A.toInt(), 0xFFFFFFFF.toInt(), 0xFF8B1A1A.toInt(), 0xFF2563EB.toInt())
               )
           }
           KLV_EOF

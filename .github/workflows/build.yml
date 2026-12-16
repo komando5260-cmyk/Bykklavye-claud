@@ -143,6 +143,7 @@ jobs:
               private val bigram = HashMap<String, Int>()
               private var autoSpace = false
               private var lastSpaceTime = 0L
+              private var micView: TextView? = null
               private val lang: Int get() = prefs.getInt("dil", 0)
 
               private val emojis = ("😀 😃 😄 😁 😆 😅 😂 🤣 😊 😇 🙂 😉 😍 🥰 😘 😋 😛 😜 🤪 😎 🤩 🥳 😏 😒 😞 😔 😟 😕 🙁 😣 😖 😫 " +
@@ -285,14 +286,13 @@ jobs:
 
               // ---------- orantılı düzen ----------
               private fun layout(): List<List<K>> {
+                  // Alt sıra sadeleştirildi: 😊 ve 🎤 taşındığı için boşluk tuşu 4.7f -> 6.95f genişledi
                   val bottom = listOf(
                       K(if (symbols) "ABC" else "?123", "SYM", 1.35f, true),
                       K(if (lang == 0) "TR" else "EN", "LANG", 1.1f, true, "#SET"),
-                      K("😊", "EMOJI", 1.1f, true),
                       K(",", ",", 1.0f, false, "#SET"),
-                      K(if (lang == 0) "Türkçe" else "English", "SPACE", 4.7f),
-                      K(".", ".", 1.0f),
-                      K(if (listening) "🔴" else "🎤", "MIC", 1.15f, true),
+                      K(if (lang == 0) "Türkçe · 😊" else "English · 😊", "SPACE", 6.95f, false, "#EMOJI"),
+                      K(".", ".", 1.0f, false, "#PANO"),
                       K("⏎", "ENTER", 1.6f, true)
                   )
                   if (symbols) {
@@ -326,6 +326,7 @@ jobs:
                   val r = root ?: return
                   r.removeAllViews()
                   sugViews.clear()
+                  micView = null
                   val t = theme()
                   val h = prefs.getInt("yuk", 56)
                   r.setBackgroundColor(t[0])
@@ -349,7 +350,8 @@ jobs:
                       return
                   }
                   val bold = bool("kalin", true)
-                  if (smart && bool("oneri_bar", true)) r.addView(sugBar(t, h))
+                  // Üst çubuk her zaman görünür ki sağ üst köşedeki mikrofon ve kalem tuşlarına her ekranda erişilebilsin
+                  r.addView(sugBar(t, h))
                   for (row in layout()) {
                       val lr = LinearLayout(this)
                       lr.orientation = LinearLayout.HORIZONTAL
@@ -373,7 +375,7 @@ jobs:
                   v.text = if (letter && shiftMode > 0) up(k.label) else k.label
                   v.gravity = Gravity.CENTER
                   v.includeFontPadding = false
-                  val accent = k.code == "ENTER" || (k.code == "SHIFT" && shiftMode > 0) || (k.code == "MIC" && listening)
+                  val accent = k.code == "ENTER" || (k.code == "SHIFT" && shiftMode > 0)
                   v.setTextColor(if (accent) 0xFFFFFFFF.toInt() else t[2])
                   val size = when {
                       k.code == "SPACE" -> 14f
@@ -416,6 +418,7 @@ jobs:
                                   val dx = e.rawX - downX
                                   if (abs(dx) > dp(18)) {
                                       moved = true
+                                      handler.removeCallbacks(longRun)
                                       sendDownUpKeyEvents(if (dx > 0) KeyEvent.KEYCODE_DPAD_RIGHT else KeyEvent.KEYCODE_DPAD_LEFT)
                                       downX = e.rawX
                                   }
@@ -425,7 +428,9 @@ jobs:
                               v.alpha = 1f
                               handler.removeCallbacks(repeat)
                               handler.removeCallbacks(longRun)
-                              if ((k.code == "SPACE" && !moved) || (k.long != null && !longDone)) press(k.code)
+                              if ((k.code == "SPACE" && !moved && !longDone) || (k.code != "SPACE" && k.long != null && !longDone)) {
+                                  press(k.code)
+                              }
                           }
                           MotionEvent.ACTION_CANCEL -> {
                               v.alpha = 1f
@@ -439,11 +444,11 @@ jobs:
               }
 
               private fun doLong(l: String) {
-                  if (l == "#SET") {
-                      panel = 3
-                      rebuild()
-                  } else {
-                      currentInputConnection?.commitText(l, 1)
+                  when (l) {
+                      "#SET" -> { panel = 3; rebuild() }
+                      "#EMOJI" -> { panel = 1; rebuild() }
+                      "#PANO" -> { panel = 2; rebuild() }
+                      else -> currentInputConnection?.commitText(l, 1)
                   }
               }
 
@@ -619,7 +624,7 @@ jobs:
               private fun updateSug() {
                   if (sugViews.isEmpty()) return
                   val ic = currentInputConnection
-                  sugList = if (ic == null || !smart) emptyList() else {
+                  sugList = if (ic == null || !smart || !bool("oneri_bar", true)) emptyList() else {
                       val cw = curWord(ic)
                       if (cw.isEmpty()) nextWords(ic) else suggest(cw)
                   }
@@ -675,10 +680,10 @@ jobs:
               }
 
               private fun sugBar(t: IntArray, h: Int): View {
-                  val bh = (h * 0.62f).toInt()
+                  val bh = (h * 0.65f).toInt()
                   val lr = LinearLayout(this)
                   lr.orientation = LinearLayout.HORIZONTAL
-                  if (bool("google_ok", true)) lr.addView(chip("G", t, false, 15f) { openGoogle() }, lp(0.65f, bh))
+                  if (bool("google_ok", true)) lr.addView(chip("G", t, false, 15f) { openGoogle() }, lp(0.75f, bh))
                   for (i in 0..2) {
                       val v = TextView(this)
                       v.gravity = Gravity.CENTER
@@ -689,9 +694,14 @@ jobs:
                       v.background = shape(t[1], false)
                       v.setOnClickListener { feedback(); applySug(i) }
                       sugViews.add(v)
-                      lr.addView(v, lp(2f, bh))
+                      lr.addView(v, lp(1.85f, bh))
                   }
-                  lr.addView(chip("✎", t, false, 15f) { panel = 5; rebuild() }, lp(0.65f, bh))
+                  // Kalem tuşu ve hemen sağ üst köşesinde Ses (Mikrofon) tuşu
+                  lr.addView(chip("✎", t, false, 16f) { panel = 5; rebuild() }, lp(0.78f, bh))
+                  val mv = chip(if (listening) "🔴" else "🎤", t, listening, 16f) { toggleMic() }
+                  mv.setOnLongClickListener { feedback(); panel = 3; rebuild(); true }
+                  micView = mv
+                  lr.addView(mv, lp(0.88f, bh))
                   return lr
               }
 
@@ -1369,7 +1379,7 @@ jobs:
                   sw("Sonraki kelime tahmini", "sonraki", true)
 
                   col.addView(label("Hazır metinler", 18f, true))
-                  col.addView(label("Her satır bir metin (adres, IBAN, selam...). Klavyede 😊 paneli içindeki 📝 sekmesinden eklersin.", 14f))
+                  col.addView(label("Her satır bir metin (adres, IBAN, selam...). Klavyede boşluk tuşuna uzun basınca açılan 😊 paneli içindeki 📝 sekmesinden eklersin.", 14f))
                   val hz = EditText(this)
                   hz.setText(p.getString("hazir", ""))
                   hz.minLines = 4
@@ -1382,7 +1392,7 @@ jobs:
                   col.addView(hz)
 
                   col.addView(label("İpuçları", 18f, true))
-                  col.addView(label("• Virgüle veya TR/EN tuşuna uzun bas: hızlı ayarlar\n• Boşluk çubuğunda parmağını kaydır: imleci taşır\n• Shift'e çift dokun: Caps Lock\n• 😊 tuşu: emoji ve pano geçmişi\n• 🎤 tuşu: sesle yazma\n• Öneri çubuğundaki G: yazdığına göre Google önerileri, Google'da ara, çevir (yazdığın cümle Google'a gönderilir)\n• Yanlış düzeltmeyi geri almak için hemen ⌫ bas\n• ✎ tuşu (öneri çubuğunda): seç, kopyala, ok tuşları\n• 📝 sekmesi: hazır metinler\n• Çift boşluk: nokta koyar", 14f))
+                  col.addView(label("• Boşluk tuşuna uzun bas: 😊 emoji, pano ve hazır metinler\n• Boşluk tuşunda parmağını sağa/sola kaydır: imleci taşır\n• Nokta (.) tuşuna uzun bas: 📋 pano geçmişi\n• Virgüle veya TR/EN tuşuna uzun bas: hızlı ayarlar\n• Sağ üst köşedeki 🎤 tuşu: sesle yazma\n• Shift'e çift dokun: Caps Lock\n• Öneri çubuğundaki G: Google önerileri, arama ve çeviri\n• Yanlış düzeltmeyi geri almak için hemen ⌫ bas\n• Sağ üstteki ✎ tuşu: seç, kopyala, yapıştır ve yön okları\n• Çift boşluk: nokta koyar", 14f))
 
                   col.addView(label("Deneme alanı", 18f, true))
                   val et = EditText(this)

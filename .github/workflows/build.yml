@@ -147,4 +147,1345 @@ jobs:
 
               private val emojis = ("😀 😃 😄 😁 😆 😅 😂 🤣 😊 😇 🙂 😉 😍 🥰 😘 😋 😛 😜 🤪 😎 🤩 🥳 😏 😒 😞 😔 😟 😕 🙁 😣 😖 😫 " +
                   "😩 🥺 😢 😭 😤 😠 😡 🤬 🤯 😳 🥵 🥶 😱 😨 😰 😥 😓 🤗 🤔 🤭 🤫 😶 😐 😑 😬 🙄 😯 😦 😧 😮 😲 🥱 😴 " +
-                  "🤤 😪 😵 🤐 🥴
+                  "🤤 😪 😵 🤐 🥴 🤢 🤮 🤧 😷 🤒 🤕 🤑 🤠 😈 👿 💀 👻 👽 🤖 💩 👍 👎 👌 ✌️ 🤞 🤟 🤘 🤙 👈 👉 👆 👇 ☝️ " +
+                  "👏 🙌 👐 🤝 🙏 💪 ❤️ 🧡 💛 💚 💙 💜 🖤 🤍 💔 💕 💞 💯 🔥 ⭐ ✨ 🎉 🎁 ☕ 🍕 🍔 🌹 ☀️ 🌙 ⚡ 🇹🇷").split(" ")
+
+              private val clipListener = ClipboardManager.OnPrimaryClipChangedListener { readClip() }
+              private val repeat = object : Runnable {
+                  override fun run() {
+                      press("DEL")
+                      handler.postDelayed(this, 50)
+                  }
+              }
+              private val unmuteRun = Runnable { setMute(false) }
+
+              override fun onCreate() {
+                  super.onCreate()
+                  prefs = getSharedPreferences("ayar", MODE_PRIVATE)
+                  cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                  am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                  val saved = prefs.getString("pano", "") ?: ""
+                  clips.addAll(saved.split("\u0001").filter { it.isNotBlank() })
+                  for (line in (prefs.getString("sozluk", "") ?: "").split("\n")) {
+                      val i = line.lastIndexOf(':')
+                      if (i > 0) learned[line.substring(0, i)] = line.substring(i + 1).toIntOrNull() ?: 1
+                  }
+                  for (line in (prefs.getString("bigram", "") ?: "").split("\n")) {
+                      val i = line.lastIndexOf(':')
+                      if (i > 0) bigram[line.substring(0, i)] = line.substring(i + 1).toIntOrNull() ?: 1
+                  }
+                  cm.addPrimaryClipChangedListener(clipListener)
+              }
+
+              override fun onDestroy() {
+                  cm.removePrimaryClipChangedListener(clipListener)
+                  setMute(false)
+                  sr?.destroy()
+                  super.onDestroy()
+              }
+
+              override fun onCreateInputView(): View {
+                  val r = LinearLayout(this)
+                  r.orientation = LinearLayout.VERTICAL
+                  root = r
+                  build()
+                  return r
+              }
+
+              override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
+                  super.onStartInputView(info, restarting)
+                  val cls = (info?.inputType ?: 0) and InputType.TYPE_MASK_CLASS
+                  symbols = cls == InputType.TYPE_CLASS_NUMBER || cls == InputType.TYPE_CLASS_PHONE
+                  panel = 0
+                  listening = false
+                  shiftMode = 0
+                  lastCorr = null
+                  val v0 = info?.inputType ?: 0
+                  val vr = v0 and InputType.TYPE_MASK_VARIATION
+                  smart = (v0 and InputType.TYPE_MASK_CLASS) == InputType.TYPE_CLASS_TEXT &&
+                      vr != InputType.TYPE_TEXT_VARIATION_PASSWORD && vr != InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD &&
+                      vr != InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD && vr != InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS &&
+                      vr != InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS && vr != InputType.TYPE_TEXT_VARIATION_URI &&
+                      (v0 and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS) == 0
+                  handler.removeCallbacks(unmuteRun)
+                  setMute(false)
+                  readClip()
+                  val ic = currentInputConnection
+                  if (ic != null) autoShift(ic)
+                  build()
+              }
+
+              override fun onFinishInputView(finishingInput: Boolean) {
+                  super.onFinishInputView(finishingInput)
+                  saveLearned()
+              }
+
+              // ---------- yardımcılar ----------
+              private fun bool(k: String, d: Boolean) = prefs.getBoolean(k, d)
+              private fun dp(x: Int) = (x * resources.displayMetrics.density).toInt()
+              private fun dpF(x: Float) = (x * resources.displayMetrics.density).toInt()
+              private fun up(s: String) = s.uppercase(if (lang == 0) Locale("tr", "TR") else Locale.ENGLISH)
+              private fun rebuild() { handler.post { build() } }
+              private fun theme(): IntArray {
+                  val i = prefs.getInt("tema", 0).coerceIn(0, Temalar.renk.size - 1)
+                  if (i == Temalar.renk.size - 1) {
+                      val night = (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+                          android.content.res.Configuration.UI_MODE_NIGHT_YES
+                      return if (night) Temalar.renk[0] else Temalar.renk[2]
+                  }
+                  return Temalar.renk[i]
+              }
+
+              private fun lp(w: Float, hdp: Int): LinearLayout.LayoutParams {
+                  val p = LinearLayout.LayoutParams(0, dp(hdp), w)
+                  val mx = dpF(1f)
+                  val my = dpF(1.5f)
+                  p.setMargins(mx, my, mx, my)
+                  return p
+              }
+
+              private fun mix(c: Int, k: Float): Int {
+                  val r = (((c shr 16) and 0xFF) * (1 - k)).toInt()
+                  val g = (((c shr 8) and 0xFF) * (1 - k)).toInt()
+                  val b = ((c and 0xFF) * (1 - k)).toInt()
+                  return (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+              }
+
+              private fun shape(color: Int, shadow: Boolean): Drawable {
+                  val rad = dp(prefs.getInt("kose", 8)).toFloat()
+                  val top = GradientDrawable()
+                  top.cornerRadius = rad
+                  top.setColor(color)
+                  if (!shadow) return top
+                  val bot = GradientDrawable()
+                  bot.cornerRadius = rad
+                  bot.setColor(mix(color, 0.30f))
+                  val ld = LayerDrawable(arrayOf<Drawable>(bot, top))
+                  ld.setLayerInset(1, 0, 0, 0, dpF(1.5f))
+                  return ld
+              }
+
+              // ---------- pano ----------
+              private fun readClip() {
+                  try {
+                      val t = cm.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()
+                      if (!t.isNullOrBlank()) {
+                          clips.remove(t)
+                          clips.add(0, t)
+                          while (clips.size > 20) clips.removeAt(clips.size - 1)
+                          saveClips()
+                      }
+                  } catch (e: Exception) {
+                  }
+              }
+
+              private fun saveClips() {
+                  prefs.edit().putString("pano", clips.joinToString("\u0001")).apply()
+              }
+
+              // ---------- orantılı düzen ----------
+              private fun layout(): List<List<K>> {
+                  val bottom = listOf(
+                      K(if (symbols) "ABC" else "?123", "SYM", 1.35f, true),
+                      K(if (lang == 0) "TR" else "EN", "LANG", 1.1f, true, "#SET"),
+                      K("😊", "EMOJI", 1.1f, true),
+                      K(",", ",", 1.0f, false, "#SET"),
+                      K(if (lang == 0) "Türkçe" else "English", "SPACE", 4.7f),
+                      K(".", ".", 1.0f),
+                      K(if (listening) "🔴" else "🎤", "MIC", 1.15f, true),
+                      K("⏎", "ENTER", 1.6f, true)
+                  )
+                  if (symbols) {
+                      return listOf(
+                          "1234567890".map { K("$it", "$it") },
+                          listOf("@", "#", "₺", "_", "&", "-", "+", "(", ")", "/").map { K(it, it) },
+                          listOf("=", "*", "\"", "'", ":", ";", "!", "?", "%").map { K(it, it) } + K("⌫", "DEL", 1.35f, true),
+                          bottom
+                      )
+                  }
+                  val numRow = bool("rakam_satiri", false)
+                  val uzun = bool("uzun_rakam", true) && !numRow
+                  fun letters(s: String, digits: Boolean): List<K> =
+                      s.mapIndexed { i, c -> K("$c", "$c", 1f, false, if (digits && uzun && i < 10) "${(i + 1) % 10}" else null) }
+                  val r1 = if (lang == 0) "qwertyuıopğü" else "qwertyuiop"
+                  val r2 = if (lang == 0) "asdfghjklşi" else "asdfghjkl"
+                  val r3 = if (lang == 0) "zxcvbnmöç" else "zxcvbnm"
+                  val l2 = letters(r2, false)
+                  val row2 = if (lang == 0) l2 else listOf(K("", "PAD", 0.5f)) + l2 + K("", "PAD", 0.5f)
+                  val shiftLabel = if (shiftMode == 0) "⇧" else if (shiftMode == 1) "⬆" else "⇪"
+                  val rows = ArrayList<List<K>>()
+                  if (numRow) rows.add("1234567890".map { K("$it", "$it") })
+                  rows.add(letters(r1, true))
+                  rows.add(row2)
+                  rows.add(listOf(K(shiftLabel, "SHIFT", 1.35f, true)) + letters(r3, false) + K("⌫", "DEL", 1.35f, true))
+                  rows.add(bottom)
+                  return rows
+              }
+
+              private fun build() {
+                  val r = root ?: return
+                  r.removeAllViews()
+                  sugViews.clear()
+                  val t = theme()
+                  val h = prefs.getInt("yuk", 56)
+                  r.setBackgroundColor(t[0])
+                  val extra = (resources.displayMetrics.widthPixels * 0.18f).toInt()
+                  val one = prefs.getInt("tek_el", 0)
+                  r.setPadding(dp(2) + (if (one == 2) extra else 0), dp(2), dp(2) + (if (one == 1) extra else 0), dp(3))
+                  if (panel == 1 || panel == 2 || panel == 6) {
+                      buildPanel(r, t, h)
+                      return
+                  }
+                  if (panel == 3) {
+                      buildQuick(r, t, h)
+                      return
+                  }
+                  if (panel == 4) {
+                      buildGoogle(r, t, h)
+                      return
+                  }
+                  if (panel == 5) {
+                      buildEdit(r, t, h)
+                      return
+                  }
+                  val bold = bool("kalin", true)
+                  if (smart && bool("oneri_bar", true)) r.addView(sugBar(t, h))
+                  for (row in layout()) {
+                      val lr = LinearLayout(this)
+                      lr.orientation = LinearLayout.HORIZONTAL
+                      for (k in row) lr.addView(keyView(k, t, h, bold))
+                      r.addView(lr, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+                  }
+                  updateSug()
+              }
+
+              private fun keyView(k: K, t: IntArray, h: Int, bold: Boolean): View {
+                  val params = lp(k.w, h)
+                  if (k.code == "PAD") {
+                      val v = View(this)
+                      v.layoutParams = params
+                      v.visibility = View.INVISIBLE
+                      return v
+                  }
+                  val v = TextView(this)
+                  v.layoutParams = params
+                  val letter = k.code.length == 1 && k.code[0].isLetter()
+                  v.text = if (letter && shiftMode > 0) up(k.label) else k.label
+                  v.gravity = Gravity.CENTER
+                  v.includeFontPadding = false
+                  val accent = k.code == "ENTER" || (k.code == "SHIFT" && shiftMode > 0) || (k.code == "MIC" && listening)
+                  v.setTextColor(if (accent) 0xFFFFFFFF.toInt() else t[2])
+                  val size = when {
+                      k.code == "SPACE" -> 14f
+                      k.code == "SYM" || k.code == "LANG" -> 14f
+                      k.special -> 17f
+                      bold -> 23f
+                      else -> 19f
+                  }
+                  v.setTextSize(TypedValue.COMPLEX_UNIT_SP, size)
+                  v.typeface = if (bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+                  val fill = if (accent) t[4] else if (k.special) t[3] else t[1]
+                  v.background = shape(fill, true)
+
+                  var downX = 0f
+                  var moved = false
+                  var longDone = false
+                  val longRun = Runnable {
+                      longDone = true
+                      v.alpha = 1f
+                      feedback()
+                      doLong(k.long ?: "")
+                  }
+                  v.setOnTouchListener { _, e ->
+                      when (e.action) {
+                          MotionEvent.ACTION_DOWN -> {
+                              v.alpha = 0.6f
+                              downX = e.rawX
+                              moved = false
+                              longDone = false
+                              feedback()
+                              if (k.long != null) {
+                                  handler.postDelayed(longRun, 350)
+                              } else if (k.code != "SPACE") {
+                                  press(k.code)
+                                  if (k.code == "DEL") handler.postDelayed(repeat, 400)
+                              }
+                          }
+                          MotionEvent.ACTION_MOVE -> {
+                              if (k.code == "SPACE") {
+                                  val dx = e.rawX - downX
+                                  if (abs(dx) > dp(18)) {
+                                      moved = true
+                                      sendDownUpKeyEvents(if (dx > 0) KeyEvent.KEYCODE_DPAD_RIGHT else KeyEvent.KEYCODE_DPAD_LEFT)
+                                      downX = e.rawX
+                                  }
+                              }
+                          }
+                          MotionEvent.ACTION_UP -> {
+                              v.alpha = 1f
+                              handler.removeCallbacks(repeat)
+                              handler.removeCallbacks(longRun)
+                              if ((k.code == "SPACE" && !moved) || (k.long != null && !longDone)) press(k.code)
+                          }
+                          MotionEvent.ACTION_CANCEL -> {
+                              v.alpha = 1f
+                              handler.removeCallbacks(repeat)
+                              handler.removeCallbacks(longRun)
+                          }
+                      }
+                      true
+                  }
+                  return v
+              }
+
+              private fun doLong(l: String) {
+                  if (l == "#SET") {
+                      panel = 3
+                      rebuild()
+                  } else {
+                      currentInputConnection?.commitText(l, 1)
+                  }
+              }
+
+              // ---------- tuş işleme ----------
+              private fun autoShift(ic: android.view.inputmethod.InputConnection) {
+                  if (!bool("oto_buyuk", true) || shiftMode == 2 || symbols) return
+                  val ei = currentInputEditorInfo ?: return
+                  shiftMode = if (ic.getCursorCapsMode(ei.inputType) != 0) 1 else 0
+              }
+
+              private fun press(code: String) {
+                  val ic = currentInputConnection ?: return
+                  val old = shiftMode
+                  val lc = lastCorr
+                  lastCorr = null
+                  val asp = autoSpace
+                  autoSpace = false
+                  var typed = false
+                  var need = false
+                  when (code) {
+                      "DEL" -> {
+                          val sel = ic.getSelectedText(0)
+                          if (sel != null && sel.isNotEmpty()) {
+                              ic.commitText("", 1)
+                          } else if (lc != null && ic.getTextBeforeCursor(lc.second.length + 1, 0)?.toString() == lc.second + " ") {
+                              ic.deleteSurroundingText(lc.second.length + 1, 0)
+                              ic.commitText(lc.first, 1)
+                              learned[lc.first.lowercase(loc())] = 2
+                              learnedDirty++
+                          } else {
+                              ic.deleteSurroundingText(1, 0)
+                          }
+                          typed = true
+                      }
+                      "SHIFT" -> {
+                          val now = System.currentTimeMillis()
+                          shiftMode = if (shiftMode == 2) 0 else if (shiftMode == 1 && now - lastShift < 400) 2 else if (shiftMode == 1) 0 else 1
+                          lastShift = now
+                          need = true
+                      }
+                      "SYM" -> { symbols = !symbols; need = true }
+                      "LANG" -> { prefs.edit().putInt("dil", 1 - lang).apply(); rebuild(); return }
+                      "EMOJI" -> { panel = 1; rebuild(); return }
+                      "MIC" -> { toggleMic(); return }
+                      "SPACE" -> { spaceOrCorrect(ic); typed = true }
+                      "ENTER" -> {
+                          val cw = curWord(ic)
+                          if (smart && cw.length >= 2) learn(cw.lowercase(loc()))
+                          val info = currentInputEditorInfo
+                          val a = if (info != null) info.imeOptions and EditorInfo.IME_MASK_ACTION else EditorInfo.IME_ACTION_NONE
+                          if (info != null && a != EditorInfo.IME_ACTION_NONE && a != EditorInfo.IME_ACTION_UNSPECIFIED &&
+                              (info.imeOptions and EditorInfo.IME_FLAG_NO_ENTER_ACTION) == 0
+                          ) ic.performEditorAction(a) else sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER)
+                          typed = true
+                      }
+                      else -> {
+                          var s = code
+                          if (shiftMode > 0 && !symbols && code.length == 1 && code[0].isLetter()) {
+                              s = up(code)
+                              if (shiftMode == 1) shiftMode = 0
+                          }
+                          if (asp && code.length == 1 && ".,!?;:".contains(code)) {
+                              if (ic.getTextBeforeCursor(1, 0)?.toString() == " ") ic.deleteSurroundingText(1, 0)
+                          }
+                          ic.commitText(s, 1)
+                          typed = true
+                      }
+                  }
+                  if (typed) autoShift(ic)
+                  if (need || shiftMode != old) rebuild() else updateSug()
+              }
+
+              // ---------- yazı düzeltme ve öneri ----------
+              private fun loc() = if (lang == 0) Locale("tr", "TR") else Locale.ENGLISH
+              private fun curDict(): List<String> = if (lang == 0) Sozluk.tr else Sozluk.en
+
+              private fun fold(s: String): String {
+                  val sb = StringBuilder()
+                  for (c in s) {
+                      sb.append(
+                          when (c) {
+                              'ç' -> 'c'
+                              'ğ' -> 'g'
+                              'ı' -> 'i'
+                              'ö' -> 'o'
+                              'ş' -> 's'
+                              'ü' -> 'u'
+                              else -> c
+                          }
+                      )
+                  }
+                  return sb.toString()
+              }
+
+              private fun isKnown(w: String): Boolean =
+                  Sozluk.trSet.contains(w) || Sozluk.enSet.contains(w) || (learned[w] ?: 0) >= 2
+
+              private fun dist1(a: String, b: String): Boolean {
+                  if (a == b) return true
+                  val la = a.length
+                  val lb = b.length
+                  if (abs(la - lb) > 1) return false
+                  if (la == lb) {
+                      var i = 0
+                      while (i < la && a[i] == b[i]) i++
+                      if (i == la) return true
+                      if (a.substring(i + 1) == b.substring(i + 1)) return true
+                      if (i + 1 < la && a[i] == b[i + 1] && a[i + 1] == b[i] && a.substring(i + 2) == b.substring(i + 2)) return true
+                      return false
+                  }
+                  val s = if (la < lb) a else b
+                  val l = if (la < lb) b else a
+                  var i = 0
+                  while (i < s.length && s[i] == l[i]) i++
+                  return s.substring(i) == l.substring(i + 1)
+              }
+
+              private fun correction(w: String, cap: Boolean): String? {
+                  val dict = curDict()
+                  val f = fold(w)
+                  for (d in dict) if (d != w && fold(d) == f) return d
+                  if (cap || w.length < 3) return null
+                  for (d in dict) if (d.length >= 3 && d[0] == w[0] && dist1(w, d)) return d
+                  return null
+              }
+
+              private fun matchCase(orig: String, cand: String): String =
+                  if (orig.isNotEmpty() && orig[0].isUpperCase() && cand.isNotEmpty()) cand.substring(0, 1).uppercase(loc()) + cand.substring(1) else cand
+
+              private fun curWord(ic: InputConnection): String {
+                  val b = ic.getTextBeforeCursor(30, 0)?.toString() ?: return ""
+                  var i = b.length
+                  while (i > 0 && b[i - 1].isLetter()) i--
+                  if (i > 0 && (b[i - 1] == '\'' || b[i - 1] == '’' || b[i - 1].isDigit())) return ""
+                  return b.substring(i)
+              }
+
+              private fun learn(w: String) {
+                  learned[w] = (learned[w] ?: 0) + 1
+                  learnedDirty++
+                  if (learnedDirty >= 10) saveLearned()
+              }
+
+              private fun saveLearned() {
+                  if (learnedDirty == 0) return
+                  learnedDirty = 0
+                  val top = learned.entries.sortedByDescending { it.value }.take(600)
+                  val bt = bigram.entries.sortedByDescending { it.value }.take(800)
+                  prefs.edit()
+                      .putString("sozluk", top.joinToString("\n") { it.key + ":" + it.value })
+                      .putString("bigram", bt.joinToString("\n") { it.key + ":" + it.value })
+                      .apply()
+              }
+
+              private fun suggest(p: String): List<String> {
+                  if (p.isEmpty()) return emptyList()
+                  val lw = p.lowercase(loc())
+                  val out = LinkedHashSet<String>()
+                  if (!isKnown(lw) && lw.length >= 2 && bool("oto_duzelt", true)) {
+                      val c = correction(lw, p[0].isUpperCase())
+                      if (c != null) out.add(c)
+                  }
+                  val pre = learned.entries.filter { it.key.startsWith(lw) && it.key != lw && it.value >= 2 }
+                      .sortedByDescending { it.value }.map { it.key }
+                  for (w in pre) if (out.size < 3) out.add(w)
+                  for (d in curDict()) {
+                      if (out.size >= 3) break
+                      if (d.startsWith(lw) && d != lw) out.add(d)
+                  }
+                  return out.map { matchCase(p, it) }
+              }
+
+              private fun updateSug() {
+                  if (sugViews.isEmpty()) return
+                  val ic = currentInputConnection
+                  sugList = if (ic == null || !smart) emptyList() else {
+                      val cw = curWord(ic)
+                      if (cw.isEmpty()) nextWords(ic) else suggest(cw)
+                  }
+                  for (i in sugViews.indices) sugViews[i].text = sugList.getOrNull(i) ?: ""
+              }
+
+              private fun applySug(i: Int) {
+                  val s = sugList.getOrNull(i) ?: return
+                  val ic = currentInputConnection ?: return
+                  val w = curWord(ic)
+                  ic.deleteSurroundingText(w.length, 0)
+                  ic.commitText(s + " ", 1)
+                  learn(s.lowercase(loc()))
+                  autoSpace = true
+                  learnBigram(ic)
+                  val old = shiftMode
+                  autoShift(ic)
+                  if (old != shiftMode) rebuild() else updateSug()
+              }
+
+              private fun spaceOrCorrect(ic: InputConnection) {
+                  val now = System.currentTimeMillis()
+                  if (bool("cift_bosluk", true) && smart && now - lastSpaceTime < 600) {
+                      val b = ic.getTextBeforeCursor(2, 0)?.toString() ?: ""
+                      if (b.length == 2 && b[1] == ' ' && b[0].isLetterOrDigit()) {
+                          ic.deleteSurroundingText(1, 0)
+                          ic.commitText(". ", 1)
+                          lastSpaceTime = 0L
+                          return
+                      }
+                  }
+                  lastSpaceTime = now
+                  val w = curWord(ic)
+                  if (smart && w.length >= 2) {
+                      val lw = w.lowercase(loc())
+                      if (bool("oto_duzelt", true) && !isKnown(lw) && w != w.uppercase(loc())) {
+                          val c = correction(lw, w[0].isUpperCase())
+                          if (c != null) {
+                              val fixed = matchCase(w, c)
+                              ic.deleteSurroundingText(w.length, 0)
+                              ic.commitText(fixed + " ", 1)
+                              lastCorr = Pair(w, fixed)
+                              learn(c)
+                              autoSpace = true
+                              learnBigram(ic)
+                              return
+                          }
+                      }
+                      learn(lw)
+                  }
+                  ic.commitText(" ", 1)
+                  learnBigram(ic)
+              }
+
+              private fun sugBar(t: IntArray, h: Int): View {
+                  val bh = (h * 0.62f).toInt()
+                  val lr = LinearLayout(this)
+                  lr.orientation = LinearLayout.HORIZONTAL
+                  if (bool("google_ok", true)) lr.addView(chip("G", t, false, 15f) { openGoogle() }, lp(0.65f, bh))
+                  for (i in 0..2) {
+                      val v = TextView(this)
+                      v.gravity = Gravity.CENTER
+                      v.setTextColor(t[2])
+                      v.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+                      v.maxLines = 1
+                      v.ellipsize = TextUtils.TruncateAt.END
+                      v.background = shape(t[1], false)
+                      v.setOnClickListener { feedback(); applySug(i) }
+                      sugViews.add(v)
+                      lr.addView(v, lp(2f, bh))
+                  }
+                  lr.addView(chip("✎", t, false, 15f) { panel = 5; rebuild() }, lp(0.65f, bh))
+                  return lr
+              }
+
+              // ---------- sonraki kelime tahmini ----------
+              private fun lastWords(ic: InputConnection, n: Int): List<String> {
+                  val b = ic.getTextBeforeCursor(80, 0)?.toString() ?: return emptyList()
+                  return b.split(Regex("[^\\p{L}]+")).filter { it.isNotEmpty() }.takeLast(n).map { it.lowercase(loc()) }
+              }
+
+              private fun learnBigram(ic: InputConnection) {
+                  if (!smart || !bool("sonraki", true)) return
+                  val w = lastWords(ic, 2)
+                  if (w.size == 2 && w[1].length >= 2) {
+                      val k = w[0] + " " + w[1]
+                      bigram[k] = (bigram[k] ?: 0) + 1
+                      learnedDirty++
+                  }
+              }
+
+              private fun nextWords(ic: InputConnection): List<String> {
+                  if (!bool("sonraki", true)) return emptyList()
+                  val b = ic.getTextBeforeCursor(40, 0)?.toString() ?: return emptyList()
+                  if (b.isEmpty() || b.endsWith(". ") || b.endsWith("\n")) {
+                      return if (lang == 0) listOf("Merhaba", "Tamam", "Evet") else listOf("Hello", "Okay", "Yes")
+                  }
+                  if (b.length < 2 || b[b.length - 1] != ' ' || !b[b.length - 2].isLetter()) return emptyList()
+                  val prev = lastWords(ic, 1).firstOrNull() ?: return emptyList()
+                  val pre = "$prev "
+                  return bigram.entries.filter { it.key.startsWith(pre) }.sortedByDescending { it.value }
+                      .map { it.key.substring(pre.length) }.take(3)
+              }
+
+              // ---------- hazır metin, emoji geçmişi, düzenleme araçları ----------
+              private fun snippets(): List<String> =
+                  (prefs.getString("hazir", "") ?: "").split("\n").filter { it.isNotBlank() }
+
+              private fun addSnippet(c: String) {
+                  val l = snippets().toMutableList()
+                  val s = c.replace("\n", " ").trim()
+                  if (s.isNotEmpty() && !l.contains(s)) l.add(s)
+                  prefs.edit().putString("hazir", l.joinToString("\n")).apply()
+              }
+
+              private fun removeSnippet(c: String) {
+                  val l = snippets().toMutableList()
+                  l.remove(c)
+                  prefs.edit().putString("hazir", l.joinToString("\n")).apply()
+              }
+
+              private fun addRecent(e: String) {
+                  val l = (prefs.getString("son_emoji", "") ?: "").split(" ").filter { it.isNotBlank() && it != e }.toMutableList()
+                  l.add(0, e)
+                  prefs.edit().putString("son_emoji", l.take(8).joinToString(" ")).apply()
+              }
+
+              private fun act(id: Int) {
+                  try {
+                      currentInputConnection?.performContextMenuAction(id)
+                  } catch (e: Exception) {
+                  }
+              }
+
+              private fun sendKey(code: Int, meta: Int = 0) {
+                  val ic = currentInputConnection ?: return
+                  val now = SystemClock.uptimeMillis()
+                  ic.sendKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, code, 0, meta))
+                  ic.sendKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, code, 0, meta))
+              }
+
+              private fun buildEdit(r: LinearLayout, t: IntArray, h: Int) {
+                  val bh = (h * 0.80f).toInt()
+                  val top = LinearLayout(this)
+                  top.orientation = LinearLayout.HORIZONTAL
+                  top.addView(chip("⬅ Klavye", t, false) { panel = 0; rebuild() }, lp(1f, bh))
+                  top.addView(chip("Tümünü seç", t, false, 14f) { act(android.R.id.selectAll) }, lp(1f, bh))
+                  r.addView(top)
+                  val col = LinearLayout(this)
+                  col.orientation = LinearLayout.VERTICAL
+                  fun addRow(items: List<Pair<String, () -> Unit>>) {
+                      val lr = LinearLayout(this)
+                      lr.orientation = LinearLayout.HORIZONTAL
+                      for (p in items) lr.addView(chip(p.first, t, false, 14f) { p.second() }, lp(1f, bh))
+                      col.addView(lr)
+                  }
+                  val ctrl = KeyEvent.META_CTRL_ON
+                  val shf = KeyEvent.META_SHIFT_ON
+                  addRow(listOf(
+                      Pair("Kopyala") { act(android.R.id.copy) },
+                      Pair("Kes") { act(android.R.id.cut) },
+                      Pair("Yapıştır") { act(android.R.id.paste) }
+                  ))
+                  addRow(listOf(
+                      Pair("↶ Geri al") { act(android.R.id.undo) },
+                      Pair("↷ İleri al") { act(android.R.id.redo) },
+                      Pair("⌫ Kelime") { sendKey(KeyEvent.KEYCODE_DEL, ctrl) }
+                  ))
+                  addRow(listOf(
+                      Pair("▲") { sendKey(KeyEvent.KEYCODE_DPAD_UP) },
+                      Pair("▼") { sendKey(KeyEvent.KEYCODE_DPAD_DOWN) },
+                      Pair("◀") { sendKey(KeyEvent.KEYCODE_DPAD_LEFT) },
+                      Pair("▶") { sendKey(KeyEvent.KEYCODE_DPAD_RIGHT) }
+                  ))
+                  addRow(listOf(
+                      Pair("⏮ Başa") { sendKey(KeyEvent.KEYCODE_MOVE_HOME) },
+                      Pair("Sona ⏭") { sendKey(KeyEvent.KEYCODE_MOVE_END) },
+                      Pair("◀ Kelime") { sendKey(KeyEvent.KEYCODE_DPAD_LEFT, ctrl) },
+                      Pair("Kelime ▶") { sendKey(KeyEvent.KEYCODE_DPAD_RIGHT, ctrl) }
+                  ))
+                  addRow(listOf(
+                      Pair("Seç ◀") { sendKey(KeyEvent.KEYCODE_DPAD_LEFT, shf) },
+                      Pair("Seç ▶") { sendKey(KeyEvent.KEYCODE_DPAD_RIGHT, shf) },
+                      Pair("Kelime seç ◀") { sendKey(KeyEvent.KEYCODE_DPAD_LEFT, shf or ctrl) },
+                      Pair("Kelime seç ▶") { sendKey(KeyEvent.KEYCODE_DPAD_RIGHT, shf or ctrl) }
+                  ))
+                  val sv = ScrollView(this)
+                  sv.addView(col)
+                  r.addView(sv, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(h * 4)))
+              }
+
+              // ---------- Google ----------
+              private fun textLine(ic: InputConnection): String {
+                  val b = ic.getTextBeforeCursor(80, 0)?.toString() ?: ""
+                  val i = b.lastIndexOf('\n')
+                  return if (i >= 0) b.substring(i + 1) else b
+              }
+
+              private fun openGoogle() {
+                  panel = 4
+                  fetchGoogle()
+                  rebuild()
+              }
+
+              private fun fetchGoogle() {
+                  val ic = currentInputConnection
+                  gQuery = if (ic != null) textLine(ic) else ""
+                  gList = emptyList()
+                  val q = gQuery.trim()
+                  if (q.isEmpty()) {
+                      gStatus = "Önce bir şeyler yaz, sonra G tuşuna bas."
+                      return
+                  }
+                  gStatus = "Google önerileri yükleniyor…"
+                  val id = ++gReq
+                  val hl = if (lang == 0) "tr" else "en"
+                  Thread {
+                      var list: List<String> = emptyList()
+                      var st = ""
+                      try {
+                          val u = URL("https://suggestqueries.google.com/complete/search?client=firefox&ie=utf-8&oe=utf-8&hl=" + hl + "&q=" + URLEncoder.encode(q, "UTF-8"))
+                          val c = u.openConnection() as HttpURLConnection
+                          c.connectTimeout = 4000
+                          c.readTimeout = 4000
+                          val s = c.inputStream.bufferedReader(Charsets.UTF_8).readText()
+                          val arr = JSONArray(s).getJSONArray(1)
+                          list = (0 until arr.length()).map { arr.getString(it) }
+                          if (list.isEmpty()) st = "Öneri bulunamadı"
+                          c.disconnect()
+                      } catch (e: Exception) {
+                          st = "Bağlantı kurulamadı. İnternet var mı?"
+                      }
+                      handler.post {
+                          if (id == gReq) {
+                              gList = list
+                              gStatus = st
+                              if (panel == 4) build()
+                          }
+                      }
+                  }.start()
+              }
+
+              private fun openUrl(u: String) {
+                  if (gQuery.isBlank()) {
+                      Toast.makeText(this, "Önce bir şeyler yaz", Toast.LENGTH_SHORT).show()
+                      return
+                  }
+                  try {
+                      val i = Intent(Intent.ACTION_VIEW, Uri.parse(u))
+                      i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                      startActivity(i)
+                  } catch (e: Exception) {
+                  }
+              }
+
+              private fun buildGoogle(r: LinearLayout, t: IntArray, h: Int) {
+                  val bh = (h * 0.80f).toInt()
+                  val q = URLEncoder.encode(gQuery.trim(), "UTF-8")
+                  val top = LinearLayout(this)
+                  top.orientation = LinearLayout.HORIZONTAL
+                  top.addView(chip("⬅", t, false) { panel = 0; rebuild() }, lp(0.8f, bh))
+                  top.addView(chip("🔍 Ara", t, false) { openUrl("https://www.google.com/search?q=" + q) }, lp(1.2f, bh))
+                  top.addView(chip(if (lang == 0) "🌐 İngilizceye çevir" else "🌐 Türkçeye çevir", t, false, 13f) {
+                      openUrl("https://translate.google.com/?sl=auto&tl=" + (if (lang == 0) "en" else "tr") + "&text=" + q + "&op=translate")
+                  }, lp(2f, bh))
+                  r.addView(top)
+                  val col = LinearLayout(this)
+                  col.orientation = LinearLayout.VERTICAL
+                  if (gStatus.isNotEmpty()) {
+                      val e = TextView(this)
+                      e.text = gStatus
+                      e.setTextColor(t[2])
+                      e.setPadding(dp(10), dp(10), dp(10), dp(10))
+                      col.addView(e)
+                  }
+                  for (s in gList) {
+                      val tv = TextView(this)
+                      tv.text = s
+                      tv.maxLines = 2
+                      tv.ellipsize = TextUtils.TruncateAt.END
+                      tv.setTextColor(t[2])
+                      tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+                      tv.setPadding(dp(10), dp(10), dp(10), dp(10))
+                      tv.background = shape(t[1], true)
+                      val l = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                      l.setMargins(dp(2), dp(2), dp(2), dp(2))
+                      tv.layoutParams = l
+                      tv.setOnClickListener {
+                          feedback()
+                          val ic = currentInputConnection
+                          if (ic != null) {
+                              ic.deleteSurroundingText(gQuery.length, 0)
+                              ic.commitText(s + " ", 1)
+                          }
+                          panel = 0
+                          rebuild()
+                      }
+                      col.addView(tv)
+                  }
+                  val sv = ScrollView(this)
+                  sv.addView(col)
+                  r.addView(sv, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(h * 4)))
+              }
+
+              // ---------- sesle yazma ----------
+              private fun setMute(on: Boolean) {
+                  if (on) {
+                      if (bool("mic_ses", false) || muted) return
+                      try {
+                          if (am.isStreamMute(AudioManager.STREAM_MUSIC)) return
+                          am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_MUTE, 0)
+                          muted = true
+                      } catch (e: Exception) {
+                      }
+                      try {
+                          am.adjustStreamVolume(AudioManager.STREAM_NOTIFICATION, AudioManager.ADJUST_MUTE, 0)
+                      } catch (e: Exception) {
+                      }
+                  } else if (muted) {
+                      try {
+                          am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, 0)
+                      } catch (e: Exception) {
+                      }
+                      try {
+                          am.adjustStreamVolume(AudioManager.STREAM_NOTIFICATION, AudioManager.ADJUST_UNMUTE, 0)
+                      } catch (e: Exception) {
+                      }
+                      muted = false
+                  }
+              }
+
+              private fun micFinished() {
+                  listening = false
+                  handler.removeCallbacks(unmuteRun)
+                  handler.postDelayed(unmuteRun, 500)
+                  rebuild()
+              }
+
+              private fun toggleMic() {
+                  if (listening) {
+                      sr?.stopListening()
+                      return
+                  }
+                  if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                      Toast.makeText(this, "Önce Kalın Klavye uygulamasını açıp mikrofon iznini ver", Toast.LENGTH_LONG).show()
+                      return
+                  }
+                  if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+                      Toast.makeText(this, "Bu telefonda ses tanıma servisi yok", Toast.LENGTH_LONG).show()
+                      return
+                  }
+                  val r = sr ?: SpeechRecognizer.createSpeechRecognizer(this).also { sr = it }
+                  r.setRecognitionListener(object : RecognitionListener {
+                      override fun onReadyForSpeech(p: Bundle?) {}
+                      override fun onBeginningOfSpeech() {}
+                      override fun onRmsChanged(v: Float) {}
+                      override fun onBufferReceived(b: ByteArray?) {}
+                      override fun onEndOfSpeech() {}
+                      override fun onPartialResults(p: Bundle?) {}
+                      override fun onEvent(t: Int, p: Bundle?) {}
+                      override fun onError(e: Int) { micFinished() }
+                      override fun onResults(res: Bundle?) {
+                          val text = res?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
+                          if (!text.isNullOrBlank()) currentInputConnection?.commitText("$text ", 1)
+                          micFinished()
+                      }
+                  })
+                  val i = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                  i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                  i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, if (lang == 0) "tr-TR" else "en-US")
+                  handler.removeCallbacks(unmuteRun)
+                  setMute(true)
+                  listening = true
+                  rebuild()
+                  r.startListening(i)
+              }
+
+              private fun feedback() {
+                  if (bool("titresim", true)) {
+                      try {
+                          val vb = getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
+                          vb.vibrate(VibrationEffect.createOneShot(prefs.getInt("tit_ms", 18).toLong(), VibrationEffect.DEFAULT_AMPLITUDE))
+                      } catch (e: Exception) {
+                      }
+                  }
+                  if (bool("ses", false)) {
+                      try {
+                          am.playSoundEffect(AudioManager.FX_KEYPRESS_STANDARD)
+                      } catch (e: Exception) {
+                      }
+                  }
+              }
+
+              // ---------- paneller ----------
+              private fun chip(text: String, t: IntArray, on: Boolean, size: Float = 14f, click: () -> Unit): TextView {
+                  val v = TextView(this)
+                  v.text = text
+                  v.gravity = Gravity.CENTER
+                  v.setTextColor(if (on) 0xFFFFFFFF.toInt() else t[2])
+                  v.setTextSize(TypedValue.COMPLEX_UNIT_SP, size)
+                  v.typeface = Typeface.DEFAULT_BOLD
+                  v.background = shape(if (on) t[4] else t[3], true)
+                  v.setOnClickListener { feedback(); click() }
+                  return v
+              }
+
+              private fun title(s: String, t: IntArray): TextView {
+                  val v = TextView(this)
+                  v.text = s
+                  v.setTextColor(t[2])
+                  v.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                  v.typeface = Typeface.DEFAULT_BOLD
+                  v.setPadding(dp(4), dp(6), dp(4), dp(2))
+                  return v
+              }
+
+              private fun listItem(text: String, t: IntArray, click: () -> Unit, long: (() -> Unit)? = null): TextView {
+                  val tv = TextView(this)
+                  tv.text = text
+                  tv.maxLines = 2
+                  tv.ellipsize = TextUtils.TruncateAt.END
+                  tv.setTextColor(t[2])
+                  tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+                  tv.setPadding(dp(10), dp(10), dp(10), dp(10))
+                  tv.background = shape(t[1], true)
+                  val l = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                  l.setMargins(dp(2), dp(2), dp(2), dp(2))
+                  tv.layoutParams = l
+                  tv.setOnClickListener { feedback(); click() }
+                  if (long != null) tv.setOnLongClickListener { long(); true }
+                  return tv
+              }
+
+              private fun buildPanel(r: LinearLayout, t: IntArray, h: Int) {
+                  val bh = (h * 0.80f).toInt()
+                  val top = LinearLayout(this)
+                  top.orientation = LinearLayout.HORIZONTAL
+                  top.addView(chip("⬅", t, false) { panel = 0; rebuild() }, lp(0.7f, bh))
+                  top.addView(chip("😊", t, panel == 1) { panel = 1; rebuild() }, lp(1f, bh))
+                  top.addView(chip("📋", t, panel == 2) { panel = 2; rebuild() }, lp(1f, bh))
+                  top.addView(chip("📝", t, panel == 6) { panel = 6; rebuild() }, lp(1f, bh))
+                  if (panel == 2) top.addView(chip("🗑", t, false) { clips.clear(); saveClips(); rebuild() }, lp(0.8f, bh))
+                  r.addView(top)
+                  val col = LinearLayout(this)
+                  col.orientation = LinearLayout.VERTICAL
+                  if (panel == 1) {
+                      fun cell(e: String): TextView {
+                          val c = TextView(this)
+                          c.text = e
+                          c.gravity = Gravity.CENTER
+                          c.setTextSize(TypedValue.COMPLEX_UNIT_SP, 24f)
+                          c.layoutParams = LinearLayout.LayoutParams(0, dp(42), 1f)
+                          c.setOnClickListener {
+                              feedback()
+                              currentInputConnection?.commitText(e, 1)
+                              addRecent(e)
+                          }
+                          return c
+                      }
+                      fun addGrid(list: List<String>) {
+                          for (row in list.chunked(8)) {
+                              val lr = LinearLayout(this)
+                              lr.orientation = LinearLayout.HORIZONTAL
+                              for (e in row) lr.addView(cell(e))
+                              for (i in row.size until 8) lr.addView(View(this), LinearLayout.LayoutParams(0, dp(42), 1f))
+                              col.addView(lr)
+                          }
+                      }
+                      val rec = (prefs.getString("son_emoji", "") ?: "").split(" ").filter { it.isNotBlank() }
+                      if (rec.isNotEmpty()) {
+                          col.addView(title("Son kullanılanlar", t))
+                          addGrid(rec)
+                      }
+                      col.addView(title("Tüm emojiler", t))
+                      addGrid(emojis)
+                  } else if (panel == 2) {
+                      if (clips.isEmpty()) {
+                          col.addView(title("Pano boş. Bir yazıyı kopyalayınca burada görünür.", t))
+                      } else {
+                          col.addView(title("Uzun basarsan Hazır metinlere eklenir", t))
+                      }
+                      for (c in clips) {
+                          col.addView(listItem(c, t, {
+                              currentInputConnection?.commitText(c, 1)
+                              panel = 0
+                              rebuild()
+                          }, {
+                              addSnippet(c)
+                              Toast.makeText(this, "Hazır metne eklendi", Toast.LENGTH_SHORT).show()
+                          }))
+                      }
+                  } else {
+                      val sn = snippets()
+                      if (sn.isEmpty()) {
+                          col.addView(title("Henüz hazır metin yok. Pano geçmişinde bir kayda uzun bas ya da uygulama ayarlarından yaz.", t))
+                      } else {
+                          col.addView(title("Dokun: yaz. Uzun bas: sil", t))
+                      }
+                      for (s in sn) {
+                          col.addView(listItem(s, t, {
+                              currentInputConnection?.commitText(s, 1)
+                              panel = 0
+                              rebuild()
+                          }, {
+                              removeSnippet(s)
+                              Toast.makeText(this, "Silindi", Toast.LENGTH_SHORT).show()
+                              rebuild()
+                          }))
+                      }
+                  }
+                  val sv = ScrollView(this)
+                  sv.addView(col)
+                  r.addView(sv, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(h * 4)))
+              }
+
+              private fun buildQuick(r: LinearLayout, t: IntArray, h: Int) {
+                  val bh = (h * 0.80f).toInt()
+                  val top = LinearLayout(this)
+                  top.orientation = LinearLayout.HORIZONTAL
+                  top.addView(chip("⬅ Klavye", t, false) { panel = 0; rebuild() }, lp(1f, bh))
+                  top.addView(chip("⚙ Tüm ayarlar", t, false) {
+                      val i = Intent(this, MainActivity::class.java)
+                      i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                      startActivity(i)
+                  }, lp(1.4f, bh))
+                  r.addView(top)
+
+                  val col = LinearLayout(this)
+                  col.orientation = LinearLayout.VERTICAL
+                  col.addView(title("Tema", t))
+                  val hs = HorizontalScrollView(this)
+                  val tr = LinearLayout(this)
+                  tr.orientation = LinearLayout.HORIZONTAL
+                  val cur = prefs.getInt("tema", 0)
+                  for (i in Temalar.adlar.indices) {
+                      val c = Temalar.renk[i]
+                      val v = TextView(this)
+                      v.text = (if (i == cur) "✓ " else "") + Temalar.adlar[i]
+                      v.gravity = Gravity.CENTER
+                      v.setTextColor(c[2])
+                      v.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                      v.typeface = Typeface.DEFAULT_BOLD
+                      v.background = shape(c[1], true)
+                      val p = LinearLayout.LayoutParams(dp(88), dp(42))
+                      p.setMargins(dp(2), dp(2), dp(2), dp(2))
+                      v.layoutParams = p
+                      v.setOnClickListener {
+                          prefs.edit().putInt("tema", i).apply()
+                          rebuild()
+                      }
+                      tr.addView(v)
+                  }
+                  hs.addView(tr)
+                  col.addView(hs)
+
+                  col.addView(title("Seçenekler", t))
+                  val opts = listOf(
+                      Triple("Titreşim", "titresim", true),
+                      Triple("Tuş sesi", "ses", false),
+                      Triple("Mikrofon sesi", "mic_ses", false),
+                      Triple("Kalın yazı", "kalin", true),
+                      Triple("Rakam satırı", "rakam_satiri", false),
+                      Triple("Uzun basınca rakam", "uzun_rakam", true),
+                      Triple("Oto büyük harf", "oto_buyuk", true),
+                      Triple("Öneri çubuğu", "oneri_bar", true),
+                      Triple("Otomatik düzeltme", "oto_duzelt", true),
+                      Triple("Google (G tuşu)", "google_ok", true),
+                      Triple("Çift boşlukla nokta", "cift_bosluk", true),
+                      Triple("Sonraki kelime tahmini", "sonraki", true)
+                  )
+                  for (pair in opts.chunked(2)) {
+                      val lr = LinearLayout(this)
+                      lr.orientation = LinearLayout.HORIZONTAL
+                      for (o in pair) {
+                          val on = bool(o.second, o.third)
+                          lr.addView(chip((if (on) "✓ " else "✗ ") + o.first, t, on, 13f) {
+                              prefs.edit().putBoolean(o.second, !on).apply()
+                              rebuild()
+                          }, lp(1f, 42))
+                      }
+                      if (pair.size == 1) lr.addView(View(this), lp(1f, 42))
+                      col.addView(lr)
+                  }
+                  val one = prefs.getInt("tek_el", 0)
+                  val adlar = listOf("Kapalı", "Sol", "Sağ")
+                  val lr2 = LinearLayout(this)
+                  lr2.orientation = LinearLayout.HORIZONTAL
+                  lr2.addView(chip("Tek el modu: " + adlar[one], t, one != 0, 13f) {
+                      prefs.edit().putInt("tek_el", (one + 1) % 3).apply()
+                      rebuild()
+                  }, lp(1f, 42))
+                  col.addView(lr2)
+
+                  col.addView(title("Tuş yüksekliği", t))
+                  val lr3 = LinearLayout(this)
+                  lr3.orientation = LinearLayout.HORIZONTAL
+                  lr3.addView(chip("−", t, false, 20f) {
+                      prefs.edit().putInt("yuk", (h - 4).coerceAtLeast(40)).apply()
+                      rebuild()
+                  }, lp(1f, 42))
+                  val lab = TextView(this)
+                  lab.text = "$h"
+                  lab.gravity = Gravity.CENTER
+                  lab.setTextColor(t[2])
+                  lab.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+                  lr3.addView(lab, lp(1f, 42))
+                  lr3.addView(chip("+", t, false, 20f) {
+                      prefs.edit().putInt("yuk", (h + 4).coerceAtMost(80)).apply()
+                      rebuild()
+                  }, lp(1f, 42))
+                  col.addView(lr3)
+
+                  val sv = ScrollView(this)
+                  sv.addView(col)
+                  r.addView(sv, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(h * 4)))
+              }
+          }
+          KLV_EOF
+          mkdir -p app/src/main/java/com/umit/kalinklavye
+          cat > app/src/main/java/com/umit/kalinklavye/MainActivity.kt <<'KLV_EOF'
+          package com.umit.kalinklavye
+
+          import android.Manifest
+          import android.app.Activity
+          import android.content.Intent
+          import android.graphics.Typeface
+          import android.os.Bundle
+          import android.provider.Settings
+          import android.text.Editable
+          import android.text.TextWatcher
+          import android.view.inputmethod.InputMethodManager
+          import android.widget.Button
+          import android.widget.EditText
+          import android.widget.LinearLayout
+          import android.widget.ScrollView
+          import android.widget.SeekBar
+          import android.widget.Switch
+          import android.widget.TextView
+          import android.widget.Toast
+
+          class MainActivity : Activity() {
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+                  val p = getSharedPreferences("ayar", MODE_PRIVATE)
+                  val d = resources.displayMetrics.density
+                  fun dp(x: Int) = (x * d).toInt()
+
+                  val col = LinearLayout(this)
+                  col.orientation = LinearLayout.VERTICAL
+                  col.setPadding(dp(20), dp(24), dp(20), dp(24))
+
+                  fun label(s: String, sz: Float = 16f, bold: Boolean = false): TextView {
+                      val t = TextView(this)
+                      t.text = s
+                      t.textSize = sz
+                      if (bold) t.typeface = Typeface.DEFAULT_BOLD
+                      t.setPadding(0, dp(14), 0, dp(4))
+                      return t
+                  }
+
+                  fun button(s: String, onClick: () -> Unit): Button {
+                      val b = Button(this)
+                      b.text = s
+                      b.setOnClickListener { onClick() }
+                      col.addView(b)
+                      return b
+                  }
+
+                  fun sw(text: String, key: String, def: Boolean) {
+                      val s = Switch(this)
+                      s.text = text
+                      s.textSize = 16f
+                      s.isChecked = p.getBoolean(key, def)
+                      s.setPadding(0, dp(10), 0, dp(10))
+                      s.setOnCheckedChangeListener { _, c -> p.edit().putBoolean(key, c).apply() }
+                      col.addView(s)
+                  }
+
+                  fun seek(title: String, key: String, min: Int, max: Int, def: Int) {
+                      val tv = label(title + ": " + p.getInt(key, def))
+                      val sb = SeekBar(this)
+                      sb.max = max - min
+                      sb.progress = p.getInt(key, def) - min
+                      sb.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                          override fun onProgressChanged(s: SeekBar?, v: Int, u: Boolean) {
+                              p.edit().putInt(key, v + min).apply()
+                              tv.text = title + ": " + (v + min)
+                          }
+                          override fun onStartTrackingTouch(s: SeekBar?) {}
+                          override fun onStopTrackingTouch(s: SeekBar?) {}
+                      })
+                      col.addView(tv)
+                      col.addView(sb)
+                  }
+
+                  col.addView(label("Kalın Klavye", 26f, true))
+                  col.addView(label("Tüm premium özellikler açık."))
+
+                  button("1. Klavyeyi etkinleştir") { startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) }
+                  button("2. Klavyeyi seç") {
+                      (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).showInputMethodPicker()
+                  }
+                  button("3. Sesle yazma için mikrofon izni ver") {
+                      requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
+                  }
+
+                  col.addView(label("Tema ve renk", 18f, true))
+                  for (i in Temalar.adlar.indices) {
+                      val b = Button(this)
+                      b.text = Temalar.adlar[i]
+                      b.setBackgroundColor(Temalar.renk[i][1])
+                      b.setTextColor(Temalar.renk[i][2])
+                      b.setOnClickListener {
+                          p.edit().putInt("tema", i).apply()
+                          Toast.makeText(this, "Tema: " + Temalar.adlar[i], Toast.LENGTH_SHORT).show()
+                      }
+                      col.addView(b)
+                  }
+
+                  col.addView(label("Görünüm", 18f, true))
+                  seek("Tuş yüksekliği", "yuk", 40, 80, 56)
+                  seek("Tuş köşe yuvarlaklığı", "kose", 0, 20, 8)
+                  sw("Kalın ve büyük yazı", "kalin", true)
+
+                  val tekEl = listOf("Kapalı", "Sol el", "Sağ el")
+                  val bt = button("Tek el modu: " + tekEl[p.getInt("tek_el", 0)]) {}
+                  bt.setOnClickListener {
+                      val n = (p.getInt("tek_el", 0) + 1) % 3
+                      p.edit().putInt("tek_el", n).apply()
+                      bt.text = "Tek el modu: " + tekEl[n]
+                  }
+
+                  col.addView(label("Ses ve titreşim", 18f, true))
+                  sw("Titreşim", "titresim", true)
+                  seek("Titreşim şiddeti (ms)", "tit_ms", 5, 50, 18)
+                  sw("Tuş sesi", "ses", false)
+                  sw("Sesle yazarken çıkan 'drink' sesi", "mic_ses", false)
+
+                  col.addView(label("Yazma", 18f, true))
+                  sw("Üstte rakam satırı", "rakam_satiri", false)
+                  sw("Üst sıra harflere uzun basınca rakam", "uzun_rakam", true)
+                  sw("Cümle başında otomatik büyük harf", "oto_buyuk", true)
+                  sw("Kelime öneri çubuğu", "oneri_bar", true)
+                  sw("Otomatik yazı düzeltme", "oto_duzelt", true)
+                  sw("Google tuşu (G): öneri, arama, çeviri", "google_ok", true)
+                  sw("Çift boşluk nokta koysun", "cift_bosluk", true)
+                  sw("Sonraki kelime tahmini", "sonraki", true)
+
+                  col.addView(label("Hazır metinler", 18f, true))
+                  col.addView(label("Her satır bir metin (adres, IBAN, selam...). Klavyede 😊 paneli içindeki 📝 sekmesinden eklersin.", 14f))
+                  val hz = EditText(this)
+                  hz.setText(p.getString("hazir", ""))
+                  hz.minLines = 4
+                  hz.gravity = android.view.Gravity.TOP
+                  hz.addTextChangedListener(object : TextWatcher {
+                      override fun afterTextChanged(s: Editable?) { p.edit().putString("hazir", s.toString()).apply() }
+                      override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                      override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                  })
+                  col.addView(hz)
+
+                  col.addView(label("İpuçları", 18f, true))
+                  col.addView(label("• Virgüle veya TR/EN tuşuna uzun bas: hızlı ayarlar\n• Boşluk çubuğunda parmağını kaydır: imleci taşır\n• Shift'e çift dokun: Caps Lock\n• 😊 tuşu: emoji ve pano geçmişi\n• 🎤 tuşu: sesle yazma\n• Öneri çubuğundaki G: yazdığına göre Google önerileri, Google'da ara, çevir (yazdığın cümle Google'a gönderilir)\n• Yanlış düzeltmeyi geri almak için hemen ⌫ bas\n• ✎ tuşu (öneri çubuğunda): seç, kopyala, ok tuşları\n• 📝 sekmesi: hazır metinler\n• Çift boşluk: nokta koyar", 14f))
+
+                  col.addView(label("Deneme alanı", 18f, true))
+                  val et = EditText(this)
+                  et.hint = "Buraya yazarak dene"
+                  col.addView(et)
+
+                  val sv = ScrollView(this)
+                  sv.addView(col)
+                  setContentView(sv)
+              }
+          }
+          KLV_EOF
+          mkdir -p app/src/main/java/com/umit/kalinklavye
+          cat > app/src/main/java/com/umit/kalinklavye/Sozluk.kt <<'KLV_EOF'
+          package com.umit.kalinklavye
+
+          object Sozluk {
+              val tr: List<String> = ("ve bir bu da de için ile çok ama ben sen o biz siz onlar var yok evet hayır tamam merhaba selam " +
+                  "nasılsın nasıl iyi güzel teşekkür teşekkürler sağol lütfen özür rica ederim günaydın akşamlar geceler hoş geldin " +
+                  "görüşürüz hadi haydi şimdi sonra daha en bugün yarın dün akşam sabah gece gün hafta ay yıl saat zaman şey ne neden " +
+                  "niye nerede nereye nereden kim kime kimin hangi kaç mı mi mu mü gibi kadar önce çünkü ancak fakat veya ya eğer ise " +
+                  "bile her hiç bütün bazı birkaç tüm başka diğer yeni eski büyük küçük uzun kısa kötü doğru yanlış hızlı yavaş sıcak " +
+                  "soğuk açık kapalı iş ev okul araba yol para fiyat işçi usta elektrik elektronik kablo sigorta akım gerilim motor " +
+                  "pano makine su yemek çay kahve ekmek telefon mesaj arama numara adres isim adım soyadı arkadaş abi abla kardeş anne " +
+                  "baba aile çocuk bebek eş yardım lazım gerek istiyorum istiyor istedim yapıyorum yapıyor yaptım yapacağım gidiyorum " +
+                  "geliyorum geldim gittim gidelim gelelim bakalım bakıyorum biliyorum bilmiyorum anlıyorum anladım anlamadım " +
+                  "düşünüyorum olur olmaz olabilir olacak oldu olmuş değil değilim değiliz değilsin musun misin müsün müsünüz " +
+                  "görüyorum duyuyorum söylüyorum söyledi dedi diyor demek konuşalım konuşuruz arayacağım ararım yazıyorum yazdım " +
+                  "yazarım gönderdim gönderiyorum aldım alıyorum verdim veriyorum bekliyorum bekle gel git dur bak gör bil al ver yap " +
+                  "söyle yaz oku çalış başla bitir bitti başladı tabii tabi belki mutlaka kesinlikle aslında zaten gerçekten sadece " +
+                  "hemen artık yine tekrar hâlâ henüz galiba herhalde acaba pazartesi salı çarşamba perşembe cuma cumartesi pazar " +
+                  "ocak şubat mart nisan mayıs haziran temmuz ağustos eylül ekim kasım aralık sıfır iki üç dört beş altı yedi sekiz " +
+                  "dokuz on yirmi otuz kırk elli yüz bin hayırlı olsun kolay zor önemli geçmiş inşallah maşallah rahatsız tebrikler " +
+                  "iyiyim kötüyüm yorgunum geldin gidiyoruz neredesin zaman tamamdır peki müsait uygun toplantı vardiya izin rapor " +
+                  "maaş bordro çalışma mesai nöbet").split(" ").filter { it.isNotBlank() }.distinct()
+
+              val en: List<String> = ("the be to of and a in that have i it for not on with he as you do at this but his by from they we " +
+                  "say her she or an will my one all would there their what so up out if about who get which go me when make can " +
+                  "like time no just him know take people into year your good some could them see other than then now look only " +
+                  "come its over think also back after use two how our work first well way even new want because any these give " +
+                  "day most us is are was were has had been am does did said very much more here thank thanks please hello hi hey " +
+                  "yes ok okay sorry welcome morning evening night tomorrow today yesterday where why call message phone number " +
+                  "address name friend home school car money price meeting help need love great nice sure maybe really still never " +
+                  "always again soon later right left wrong fast slow hot cold open close start finish send received wait going " +
+                  "coming doing tell write read").split(" ").filter { it.isNotBlank() }.distinct()
+
+              val trSet: HashSet<String> = tr.toHashSet()
+              val enSet: HashSet<String> = en.toHashSet()
+          }
+          KLV_EOF
+          mkdir -p app/src/main/java/com/umit/kalinklavye
+          cat > app/src/main/java/com/umit/kalinklavye/Temalar.kt <<'KLV_EOF'
+          package com.umit.kalinklavye
+
+          object Temalar {
+              val adlar = listOf("Koyu", "AMOLED", "Açık", "Mavi", "Turuncu", "Yeşil", "Mor", "Pembe", "Kırmızı", "Otomatik")
+              // [arka plan, tuş, yazı, özel tuş, vurgu]
+              val renk = listOf(
+                  intArrayOf(0xFF1B1B1F.toInt(), 0xFF3A3A42.toInt(), 0xFFFFFFFF.toInt(), 0xFF55555F.toInt(), 0xFF3B82F6.toInt()),
+                  intArrayOf(0xFF000000.toInt(), 0xFF1A1A1A.toInt(), 0xFFFFFFFF.toInt(), 0xFF2E2E2E.toInt(), 0xFF22C55E.toInt()),
+                  intArrayOf(0xFFD8DADF.toInt(), 0xFFFFFFFF.toInt(), 0xFF000000.toInt(), 0xFFB8BCC4.toInt(), 0xFF2563EB.toInt()),
+                  intArrayOf(0xFF0D2B52.toInt(), 0xFF1E5AA8.toInt(), 0xFFFFFFFF.toInt(), 0xFF2F7BD6.toInt(), 0xFFE8590C.toInt()),
+                  intArrayOf(0xFF3B1F0A.toInt(), 0xFFE07B1A.toInt(), 0xFFFFFFFF.toInt(), 0xFFB85A00.toInt(), 0xFF2563EB.toInt()),
+                  intArrayOf(0xFF0F2A1B.toInt(), 0xFF1F8A4C.toInt(), 0xFFFFFFFF.toInt(), 0xFF166B3A.toInt(), 0xFF7C3AED.toInt()),
+                  intArrayOf(0xFF1E1033.toInt(), 0xFF5B2EA6.toInt(), 0xFFFFFFFF.toInt(), 0xFF7A45CC.toInt(), 0xFFEC4899.toInt()),
+                  intArrayOf(0xFF3A0F27.toInt(), 0xFFD6336C.toInt(), 0xFFFFFFFF.toInt(), 0xFFA61E4D.toInt(), 0xFF7C3AED.toInt()),
+                  intArrayOf(0xFF2B0A0A.toInt(), 0xFFC92A2A.toInt(), 0xFFFFFFFF.toInt(), 0xFF8B1A1A.toInt(), 0xFF2563EB.toInt()),
+                  intArrayOf(0xFF3A3A42.toInt(), 0xFF6B7280.toInt(), 0xFFFFFFFF.toInt(), 0xFF4B5563.toInt(), 0xFF3B82F6.toInt())
+              )
+          }
+          KLV_EOF
+          mkdir -p app/src/main/res/xml
+          cat > app/src/main/res/xml/method.xml <<'KLV_EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <input-method xmlns:android="http://schemas.android.com/apk/res/android"
+              android:settingsActivity="com.umit.kalinklavye.MainActivity" />
+          KLV_EOF
+          cat > build.gradle.kts <<'KLV_EOF'
+          plugins {
+              id("com.android.application") version "8.5.2" apply false
+              id("org.jetbrains.kotlin.android") version "1.9.24" apply false
+          }
+          KLV_EOF
+          cat > gradle.properties <<'KLV_EOF'
+          org.gradle.jvmargs=-Xmx2g
+          kotlin.code.style=official
+          KLV_EOF
+          cat > settings.gradle.kts <<'KLV_EOF'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          rootProject.name = "KalinKlavye"
+          include(":app")
+          KLV_EOF
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.7
+      - run: gradle assembleDebug --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: KalinKlavye-APK
+          path: app/build/outputs/apk/debug/app-debug.apkz
+          

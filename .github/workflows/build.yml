@@ -64,10 +64,248 @@ jobs:
                       </intent-filter>
                       <meta-data android:name="android.view.im" android:resource="@xml/method" />
                   </service>
+                  <service
+                      android:name=".KalinMouseService"
+                      android:label="Kalın Klavye Mouse İmleci"
+                      android:exported="true"
+                      android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+                      <intent-filter>
+                          <action android:name="android.accessibilityservice.AccessibilityService" />
+                      </intent-filter>
+                      <meta-data
+                          android:name="android.accessibilityservice"
+                          android:resource="@xml/accessibility_service" />
+                  </service>
               </application>
           </manifest>
           KLV_EOF
           mkdir -p app/src/main/java/com/umit/kalinklavye
+          cat > app/src/main/java/com/umit/kalinklavye/KalinMouseService.kt <<'KLV_EOF'
+          package com.umit.kalinklavye
+
+          import android.accessibilityservice.AccessibilityService
+          import android.accessibilityservice.GestureDescription
+          import android.content.Context
+          import android.graphics.Canvas
+          import android.graphics.Paint
+          import android.graphics.Path
+          import android.graphics.PixelFormat
+          import android.graphics.Rect
+          import android.os.Handler
+          import android.os.Looper
+          import android.view.Gravity
+          import android.view.View
+          import android.view.WindowManager
+          import android.view.accessibility.AccessibilityEvent
+          import android.view.accessibility.AccessibilityNodeInfo
+
+          class KalinMouseService : AccessibilityService() {
+              companion object {
+                  var instance: KalinMouseService? = null
+              }
+
+              private var wm: WindowManager? = null
+              private var cursorView: CursorView? = null
+              private var lp: WindowManager.LayoutParams? = null
+              private val handler = Handler(Looper.getMainLooper())
+              private var screenW = 1080
+              private var screenH = 2400
+              private var curX = 540f
+              private var curY = 800f
+              private var isTextMode = false
+
+              override fun onServiceConnected() {
+                  super.onServiceConnected()
+                  instance = this
+                  wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+                  val dm = resources.displayMetrics
+                  screenW = dm.widthPixels
+                  screenH = dm.heightPixels
+                  curX = screenW / 2f
+                  curY = screenH * 0.35f
+              }
+
+              override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
+              override fun onInterrupt() {}
+
+              override fun onDestroy() {
+                  hideCursor()
+                  instance = null
+                  super.onDestroy()
+              }
+
+              private fun dp(x: Float): Int = (x * resources.displayMetrics.density).toInt()
+
+              fun startCursor(startX: Float? = null, startY: Float? = null) {
+                  handler.post {
+                      val dm = resources.displayMetrics
+                      screenW = dm.widthPixels
+                      screenH = dm.heightPixels
+                      if (startX != null) curX = startX.coerceIn(0f, screenW.toFloat())
+                      if (startY != null) curY = startY.coerceIn(0f, screenH.toFloat())
+                      if (cursorView == null) {
+                          val cv = CursorView(this)
+                          val params = WindowManager.LayoutParams(
+                              dp(44f),
+                              dp(44f),
+                              WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                              WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                                  WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                                  WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                                  WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                              PixelFormat.TRANSLUCENT
+                          )
+                          params.gravity = Gravity.TOP or Gravity.START
+                          cursorView = cv
+                          lp = params
+                          try {
+                              wm?.addView(cv, params)
+                          } catch (_: Exception) {
+                              cursorView = null
+                          }
+                      }
+                      updatePosition()
+                  }
+              }
+
+              fun moveBy(dx: Float, dy: Float) {
+                  handler.post {
+                      if (cursorView == null) startCursor()
+                      curX = (curX + dx).coerceIn(4f, (screenW - 4).toFloat())
+                      curY = (curY + dy).coerceIn(4f, (screenH - 4).toFloat())
+                      isTextMode = checkEditableAt(curX.toInt(), curY.toInt())
+                      updatePosition()
+                  }
+              }
+
+              private fun updatePosition() {
+                  val cv = cursorView ?: return
+                  val params = lp ?: return
+                  val off = dp(22f)
+                  params.x = (curX - off).toInt()
+                  params.y = (curY - off).toInt()
+                  cv.textCursor = isTextMode
+                  cv.invalidate()
+                  try {
+                      wm?.updateViewLayout(cv, params)
+                  } catch (_: Exception) {
+                  }
+              }
+
+              fun clickAndHide() {
+                  handler.post {
+                      val x = curX
+                      val y = curY
+                      hideCursor()
+                      handler.postDelayed({
+                          performTap(x, y)
+                      }, 40)
+                  }
+              }
+
+              fun hideCursor() {
+                  handler.post {
+                      val cv = cursorView
+                      if (cv != null) {
+                          try {
+                              wm?.removeView(cv)
+                          } catch (_: Exception) {
+                          }
+                      }
+                      cursorView = null
+                      lp = null
+                  }
+              }
+
+              private fun performTap(x: Float, y: Float) {
+                  val path = Path()
+                  path.moveTo(x, y)
+                  val stroke = GestureDescription.StrokeDescription(path, 0, 35)
+                  val gesture = GestureDescription.Builder().addStroke(stroke).build()
+                  dispatchGesture(gesture, null, null)
+              }
+
+              private fun checkEditableAt(x: Int, y: Int): Boolean {
+                  try {
+                      val root = rootInActiveWindow ?: return false
+                      val rect = Rect()
+                      fun hit(node: AccessibilityNodeInfo?): Boolean {
+                          if (node == null) return false
+                          node.getBoundsInScreen(rect)
+                          if (!rect.contains(x, y)) return false
+                          for (i in 0 until node.childCount) {
+                              if (hit(node.getChild(i))) return true
+                          }
+                          return node.isEditable ||
+                              (node.className?.toString()?.contains("EditText", ignoreCase = true) == true)
+                      }
+                      return hit(root)
+                  } catch (_: Exception) {
+                      return false
+                  }
+              }
+
+              private inner class CursorView(ctx: Context) : View(ctx) {
+                  var textCursor = false
+                  private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                      color = 0xFFFFFFFF.toInt()
+                      style = Paint.Style.FILL
+                  }
+                  private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                      color = 0xFF111111.toInt()
+                      style = Paint.Style.STROKE
+                      strokeWidth = 3.5f * resources.displayMetrics.density
+                      strokeCap = Paint.Cap.ROUND
+                      strokeJoin = Paint.Join.ROUND
+                  }
+                  private val accentPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                      color = 0xFF2563EB.toInt()
+                      style = Paint.Style.STROKE
+                      strokeWidth = 2.5f * resources.displayMetrics.density
+                      strokeCap = Paint.Cap.ROUND
+                  }
+
+                  override fun onDraw(canvas: Canvas) {
+                      super.onDraw(canvas)
+                      val cx = width / 2f
+                      val cy = height / 2f
+                      val d = resources.displayMetrics.density
+                      if (textCursor) {
+                          // Yazı alanı üzerindeyken aşağı doğru dikey I-beam yazı imleci
+                          val halfH = 14f * d
+                          val capW = 4.5f * d
+                          // Dış beyaz hale (koyu zeminde görünürlük için)
+                          strokePaint.color = 0xFFFFFFFF.toInt()
+                          strokePaint.strokeWidth = 5f * d
+                          canvas.drawLine(cx, cy - halfH, cx, cy + halfH, strokePaint)
+                          canvas.drawLine(cx - capW, cy - halfH, cx + capW, cy - halfH, strokePaint)
+                          canvas.drawLine(cx - capW, cy + halfH, cx + capW, cy + halfH, strokePaint)
+                          // İç koyu/mavi keskin çizgi
+                          accentPaint.color = 0xFF1D4ED8.toInt()
+                          accentPaint.strokeWidth = 2.4f * d
+                          canvas.drawLine(cx, cy - halfH, cx, cy + halfH, accentPaint)
+                          canvas.drawLine(cx - capW, cy - halfH, cx + capW, cy - halfH, accentPaint)
+                          canvas.drawLine(cx - capW, cy + halfH, cx + capW, cy + halfH, accentPaint)
+                      } else {
+                          // Normal alanlarda ucu tam (cx, cy) merkezine oturan klasik mouse oku
+                          val p = Path()
+                          p.moveTo(cx, cy)
+                          p.lineTo(cx, cy + 20f * d)
+                          p.lineTo(cx + 5.5f * d, cy + 15.5f * d)
+                          p.lineTo(cx + 9.5f * d, cy + 23f * d)
+                          p.lineTo(cx + 12.5f * d, cy + 21.5f * d)
+                          p.lineTo(cx + 8.5f * d, cy + 14f * d)
+                          p.lineTo(cx + 15f * d, cy + 14f * d)
+                          p.close()
+                          strokePaint.color = 0xFF111111.toInt()
+                          strokePaint.strokeWidth = 3f * d
+                          canvas.drawPath(p, fillPaint)
+                          canvas.drawPath(p, strokePaint)
+                      }
+                  }
+              }
+          }
+          KLV_EOF
           cat > app/src/main/java/com/umit/kalinklavye/KalinKlavyeService.kt <<'KLV_EOF'
           package com.umit.kalinklavye
 
@@ -89,6 +327,7 @@ jobs:
           import android.os.Looper
           import android.os.VibrationEffect
           import android.os.Vibrator
+          import android.provider.Settings
           import android.speech.RecognitionListener
           import android.speech.RecognizerIntent
           import android.speech.SpeechRecognizer
@@ -100,6 +339,7 @@ jobs:
           import android.view.MotionEvent
           import android.view.View
           import android.view.inputmethod.EditorInfo
+          import android.widget.FrameLayout
           import android.widget.HorizontalScrollView
           import android.widget.LinearLayout
           import android.widget.ScrollView
@@ -182,6 +422,7 @@ jobs:
                   cm.removePrimaryClipChangedListener(clipListener)
                   setMute(false)
                   sr?.destroy()
+                  KalinMouseService.instance?.hideCursor()
                   super.onDestroy()
               }
 
@@ -218,6 +459,7 @@ jobs:
 
               override fun onFinishInputView(finishingInput: Boolean) {
                   super.onFinishInputView(finishingInput)
+                  KalinMouseService.instance?.hideCursor()
                   saveLearned()
               }
 
@@ -251,6 +493,9 @@ jobs:
                   val b = ((c and 0xFF) * (1 - k)).toInt()
                   return (0xFF shl 24) or (r shl 16) or (g shl 8) or b
               }
+
+              private fun withAlpha(c: Int, alpha: Int): Int =
+                  (alpha.coerceIn(0, 255) shl 24) or (c and 0x00FFFFFF)
 
               private fun shape(color: Int, shadow: Boolean): Drawable {
                   val rad = dp(prefs.getInt("kose", 8)).toFloat()
@@ -286,7 +531,6 @@ jobs:
 
               // ---------- orantılı düzen ----------
               private fun layout(): List<List<K>> {
-                  // Alt sıra sadeleştirildi: 😊 ve 🎤 taşındığı için boşluk tuşu 4.7f -> 6.95f genişledi
                   val bottom = listOf(
                       K(if (symbols) "ABC" else "?123", "SYM", 1.35f, true),
                       K(if (lang == 0) "TR" else "EN", "LANG", 1.1f, true, "#SET"),
@@ -350,7 +594,6 @@ jobs:
                       return
                   }
                   val bold = bool("kalin", true)
-                  // Üst çubuk her zaman görünür ki sağ üst köşedeki mikrofon ve kalem tuşlarına her ekranda erişilebilsin
                   r.addView(sugBar(t, h))
                   for (row in layout()) {
                       val lr = LinearLayout(this)
@@ -369,39 +612,71 @@ jobs:
                       v.visibility = View.INVISIBLE
                       return v
                   }
+                  val accent = k.code == "ENTER" || (k.code == "SHIFT" && shiftMode > 0)
+                  val fill = if (accent) t[4] else if (k.special) t[3] else t[1]
+                  val textColor = if (accent) 0xFFFFFFFF.toInt() else t[2]
+
+                  val box = FrameLayout(this)
+                  box.layoutParams = params
+                  box.background = shape(fill, true)
+
+                  // Harf tuşunun arkasında / sağ üst köşesinde silik rakam etiketi
+                  val showHintDigit = k.long != null && k.long.length == 1 && k.long[0].isDigit()
+                  if (showHintDigit) {
+                      val hint = TextView(this)
+                      hint.text = k.long
+                      hint.gravity = Gravity.TOP or Gravity.END
+                      hint.includeFontPadding = false
+                      hint.setPadding(0, dp(2), dp(4), 0)
+                      hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+                      hint.typeface = Typeface.DEFAULT_BOLD
+                      hint.setTextColor(withAlpha(textColor, 115))
+                      box.addView(
+                          hint,
+                          FrameLayout.LayoutParams(
+                              FrameLayout.LayoutParams.MATCH_PARENT,
+                              FrameLayout.LayoutParams.MATCH_PARENT
+                          )
+                      )
+                  }
+
                   val v = TextView(this)
-                  v.layoutParams = params
                   val letter = k.code.length == 1 && k.code[0].isLetter()
                   v.text = if (letter && shiftMode > 0) up(k.label) else k.label
                   v.gravity = Gravity.CENTER
                   v.includeFontPadding = false
-                  val accent = k.code == "ENTER" || (k.code == "SHIFT" && shiftMode > 0)
-                  v.setTextColor(if (accent) 0xFFFFFFFF.toInt() else t[2])
+                  if (showHintDigit) v.setPadding(0, dp(5), 0, 0)
+                  v.setTextColor(textColor)
                   val size = when {
                       k.code == "SPACE" -> 14f
                       k.code == "SYM" || k.code == "LANG" -> 14f
                       k.special -> 17f
-                      bold -> 23f
+                      bold -> 22f
                       else -> 19f
                   }
                   v.setTextSize(TypedValue.COMPLEX_UNIT_SP, size)
                   v.typeface = if (bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
-                  val fill = if (accent) t[4] else if (k.special) t[3] else t[1]
-                  v.background = shape(fill, true)
+                  box.addView(
+                      v,
+                      FrameLayout.LayoutParams(
+                          FrameLayout.LayoutParams.MATCH_PARENT,
+                          FrameLayout.LayoutParams.MATCH_PARENT
+                      )
+                  )
 
                   var downX = 0f
                   var moved = false
                   var longDone = false
                   val longRun = Runnable {
                       longDone = true
-                      v.alpha = 1f
+                      box.alpha = 1f
                       feedback()
                       doLong(k.long ?: "")
                   }
-                  v.setOnTouchListener { _, e ->
+                  box.setOnTouchListener { _, e ->
                       when (e.action) {
                           MotionEvent.ACTION_DOWN -> {
-                              v.alpha = 0.6f
+                              box.alpha = 0.6f
                               downX = e.rawX
                               moved = false
                               longDone = false
@@ -425,7 +700,7 @@ jobs:
                               }
                           }
                           MotionEvent.ACTION_UP -> {
-                              v.alpha = 1f
+                              box.alpha = 1f
                               handler.removeCallbacks(repeat)
                               handler.removeCallbacks(longRun)
                               if ((k.code == "SPACE" && !moved && !longDone) || (k.code != "SPACE" && k.long != null && !longDone)) {
@@ -433,14 +708,14 @@ jobs:
                               }
                           }
                           MotionEvent.ACTION_CANCEL -> {
-                              v.alpha = 1f
+                              box.alpha = 1f
                               handler.removeCallbacks(repeat)
                               handler.removeCallbacks(longRun)
                           }
                       }
                       true
                   }
-                  return v
+                  return box
               }
 
               private fun doLong(l: String) {
@@ -679,6 +954,77 @@ jobs:
                   learnBigram(ic)
               }
 
+              private fun buildMouseButton(t: IntArray): TextView {
+                  val v = TextView(this)
+                  v.text = "🖱️"
+                  v.gravity = Gravity.CENTER
+                  v.setTextColor(t[2])
+                  v.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+                  v.typeface = Typeface.DEFAULT_BOLD
+                  v.background = shape(t[3], true)
+                  var lastX = 0f
+                  var lastY = 0f
+                  var active = false
+                  v.setOnTouchListener { _, e ->
+                      when (e.action) {
+                          MotionEvent.ACTION_DOWN -> {
+                              val ms = KalinMouseService.instance
+                              if (ms == null) {
+                                  Toast.makeText(
+                                      this,
+                                      "Mouse imleci için Erişilebilirlik ayarından 'Kalın Klavye Mouse İmleci'ni aç",
+                                      Toast.LENGTH_LONG
+                                  ).show()
+                                  try {
+                                      val i = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                                      i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                      startActivity(i)
+                                  } catch (_: Exception) {
+                                  }
+                                  false
+                              } else {
+                                  feedback()
+                                  v.alpha = 0.6f
+                                  lastX = e.rawX
+                                  lastY = e.rawY
+                                  active = true
+                                  ms.startCursor()
+                                  true
+                              }
+                          }
+                          MotionEvent.ACTION_MOVE -> {
+                              if (active) {
+                                  val dx = (e.rawX - lastX) * 2.4f
+                                  val dy = (e.rawY - lastY) * 2.4f
+                                  lastX = e.rawX
+                                  lastY = e.rawY
+                                  KalinMouseService.instance?.moveBy(dx, dy)
+                              }
+                              true
+                          }
+                          MotionEvent.ACTION_UP -> {
+                              v.alpha = 1f
+                              if (active) {
+                                  active = false
+                                  feedback()
+                                  KalinMouseService.instance?.clickAndHide()
+                              }
+                              true
+                          }
+                          MotionEvent.ACTION_CANCEL -> {
+                              v.alpha = 1f
+                              if (active) {
+                                  active = false
+                                  KalinMouseService.instance?.hideCursor()
+                              }
+                              true
+                          }
+                          else -> false
+                      }
+                  }
+                  return v
+              }
+
               private fun sugBar(t: IntArray, h: Int): View {
                   val bh = (h * 0.65f).toInt()
                   val lr = LinearLayout(this)
@@ -694,9 +1040,10 @@ jobs:
                       v.background = shape(t[1], false)
                       v.setOnClickListener { feedback(); applySug(i) }
                       sugViews.add(v)
-                      lr.addView(v, lp(1.85f, bh))
+                      lr.addView(v, lp(1.65f, bh))
                   }
-                  // Kalem tuşu ve hemen sağ üst köşesinde Ses (Mikrofon) tuşu
+                  // Sürükle-bırak Mouse tuşu, Kalem (✎) ve sağ üst köşede Ses (🎤)
+                  lr.addView(buildMouseButton(t), lp(0.82f, bh))
                   lr.addView(chip("✎", t, false, 16f) { panel = 5; rebuild() }, lp(0.78f, bh))
                   val mv = chip(if (listening) "🔴" else "🎤", t, listening, 16f) { toggleMic() }
                   mv.setOnLongClickListener { feedback(); panel = 3; rebuild(); true }
@@ -1335,6 +1682,9 @@ jobs:
                   button("3. Sesle yazma için mikrofon izni ver") {
                       requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
                   }
+                  button("4. Mouse imleci için Erişilebilirlik izni ver") {
+                      startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                  }
 
                   col.addView(label("Tema ve renk", 18f, true))
                   for (i in Temalar.adlar.indices) {
@@ -1392,7 +1742,7 @@ jobs:
                   col.addView(hz)
 
                   col.addView(label("İpuçları", 18f, true))
-                  col.addView(label("• Boşluk tuşuna uzun bas: 😊 emoji, pano ve hazır metinler\n• Boşluk tuşunda parmağını sağa/sola kaydır: imleci taşır\n• Nokta (.) tuşuna uzun bas: 📋 pano geçmişi\n• Virgüle veya TR/EN tuşuna uzun bas: hızlı ayarlar\n• Sağ üst köşedeki 🎤 tuşu: sesle yazma\n• Shift'e çift dokun: Caps Lock\n• Öneri çubuğundaki G: Google önerileri, arama ve çeviri\n• Yanlış düzeltmeyi geri almak için hemen ⌫ bas\n• Sağ üstteki ✎ tuşu: seç, kopyala, yapıştır ve yön okları\n• Çift boşluk: nokta koyar", 14f))
+                  col.addView(label("• Üst sıra harflerin sağ üst köşesinde silik rakamlar görünür; uzun basınca o rakam yazılır\n• Üst çubuktaki 🖱️ tuşuna basılı tutup parmağını gezdir: ekranda mouse imleci çıkar, yazı alanına gelince dikey yazı imlecine (I) dönüşür, parmağını bıraktığın noktaya otomatik tıklar\n• Boşluk tuşuna uzun bas: 😊 emoji, pano ve hazır metinler\n• Boşluk tuşunda parmağını sağa/sola kaydır: imleci taşır\n• Nokta (.) tuşuna uzun bas: 📋 pano geçmişi\n• Virgüle veya TR/EN tuşuna uzun bas: hızlı ayarlar\n• Sağ üst köşedeki 🎤 tuşu: sesle yazma\n• Shift'e çift dokun: Caps Lock\n• Öneri çubuğundaki G: Google önerileri, arama ve çeviri\n• Yanlış düzeltmeyi geri almak için hemen ⌫ bas\n• Sağ üstteki ✎ tuşu: seç, kopyala, yapıştır ve yön okları", 14f))
 
                   col.addView(label("Deneme alanı", 18f, true))
                   val et = EditText(this)
@@ -1469,6 +1819,16 @@ jobs:
           <?xml version="1.0" encoding="utf-8"?>
           <input-method xmlns:android="http://schemas.android.com/apk/res/android"
               android:settingsActivity="com.umit.kalinklavye.MainActivity" />
+          KLV_EOF
+          cat > app/src/main/res/xml/accessibility_service.xml <<'KLV_EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+              android:accessibilityEventTypes="typeAllMask"
+              android:accessibilityFeedbackType="feedbackGeneric"
+              android:accessibilityFlags="flagDefault|flagRetrieveInteractiveWindows"
+              android:canPerformGestures="true"
+              android:canRetrieveWindowContent="true"
+              android:notificationTimeout="100" />
           KLV_EOF
           cat > build.gradle.kts <<'KLV_EOF'
           plugins {

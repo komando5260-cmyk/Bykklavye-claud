@@ -143,6 +143,7 @@ jobs:
                       screenH = dm.heightPixels
                       if (startX != null) curX = startX.coerceIn(0f, screenW.toFloat())
                       if (startY != null) curY = startY.coerceIn(0f, screenH.toFloat())
+                      isTextMode = checkEditableAt(curX.toInt(), curY.toInt())
                       if (cursorView == null) {
                           val cv = CursorView(this)
                           val params = WindowManager.LayoutParams(
@@ -271,23 +272,19 @@ jobs:
                       val cy = height / 2f
                       val d = resources.displayMetrics.density
                       if (textCursor) {
-                          // Yazı alanı üzerindeyken aşağı doğru dikey I-beam yazı imleci
                           val halfH = 14f * d
                           val capW = 4.5f * d
-                          // Dış beyaz hale (koyu zeminde görünürlük için)
                           strokePaint.color = 0xFFFFFFFF.toInt()
                           strokePaint.strokeWidth = 5f * d
                           canvas.drawLine(cx, cy - halfH, cx, cy + halfH, strokePaint)
                           canvas.drawLine(cx - capW, cy - halfH, cx + capW, cy - halfH, strokePaint)
                           canvas.drawLine(cx - capW, cy + halfH, cx + capW, cy + halfH, strokePaint)
-                          // İç koyu/mavi keskin çizgi
                           accentPaint.color = 0xFF1D4ED8.toInt()
                           accentPaint.strokeWidth = 2.4f * d
                           canvas.drawLine(cx, cy - halfH, cx, cy + halfH, accentPaint)
                           canvas.drawLine(cx - capW, cy - halfH, cx + capW, cy - halfH, accentPaint)
                           canvas.drawLine(cx - capW, cy + halfH, cx + capW, cy + halfH, accentPaint)
                       } else {
-                          // Normal alanlarda ucu tam (cx, cy) merkezine oturan klasik mouse oku
                           val p = Path()
                           p.moveTo(cx, cy)
                           p.lineTo(cx, cy + 20f * d)
@@ -354,7 +351,14 @@ jobs:
           import java.util.Locale
           import kotlin.math.abs
 
-          class K(val label: String, val code: String, val w: Float = 1f, val special: Boolean = false, val long: String? = null)
+          class K(
+              val label: String,
+              val code: String,
+              val w: Float = 1f,
+              val special: Boolean = false,
+              val long: String? = null,
+              val hint: String? = null
+          )
 
           class KalinKlavyeService : InputMethodService() {
               private lateinit var prefs: SharedPreferences
@@ -481,33 +485,70 @@ jobs:
 
               private fun lp(w: Float, hdp: Int): LinearLayout.LayoutParams {
                   val p = LinearLayout.LayoutParams(0, dp(hdp), w)
-                  val mx = dpF(1f)
-                  val my = dpF(1.5f)
+                  val mx = dpF(1.3f)
+                  val my = dpF(2.0f)
                   p.setMargins(mx, my, mx, my)
                   return p
               }
 
-              private fun mix(c: Int, k: Float): Int {
-                  val r = (((c shr 16) and 0xFF) * (1 - k)).toInt()
-                  val g = (((c shr 8) and 0xFF) * (1 - k)).toInt()
-                  val b = ((c and 0xFF) * (1 - k)).toInt()
+              private fun darken(c: Int, k: Float): Int {
+                  val r = (((c shr 16) and 0xFF) * (1f - k)).toInt().coerceIn(0, 255)
+                  val g = (((c shr 8) and 0xFF) * (1f - k)).toInt().coerceIn(0, 255)
+                  val b = ((c and 0xFF) * (1f - k)).toInt().coerceIn(0, 255)
+                  return (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+              }
+
+              private fun lighten(c: Int, k: Float): Int {
+                  val r0 = (c shr 16) and 0xFF
+                  val g0 = (c shr 8) and 0xFF
+                  val b0 = c and 0xFF
+                  val r = (r0 + (255 - r0) * k).toInt().coerceIn(0, 255)
+                  val g = (g0 + (255 - g0) * k).toInt().coerceIn(0, 255)
+                  val b = (b0 + (255 - b0) * k).toInt().coerceIn(0, 255)
                   return (0xFF shl 24) or (r shl 16) or (g shl 8) or b
               }
 
               private fun withAlpha(c: Int, alpha: Int): Int =
                   (alpha.coerceIn(0, 255) shl 24) or (c and 0x00FFFFFF)
 
-              private fun shape(color: Int, shadow: Boolean): Drawable {
-                  val rad = dp(prefs.getInt("kose", 8)).toFloat()
-                  val top = GradientDrawable()
-                  top.cornerRadius = rad
-                  top.setColor(color)
-                  if (!shadow) return top
-                  val bot = GradientDrawable()
-                  bot.cornerRadius = rad
-                  bot.setColor(mix(color, 0.30f))
-                  val ld = LayerDrawable(arrayOf<Drawable>(bot, top))
-                  ld.setLayerInset(1, 0, 0, 0, dpF(1.5f))
+              // Dışa doğru çıkık, kalın kenarlı ve ışıklı 3D tuş çizimi
+              private fun shape3D(color: Int, pressed: Boolean = false): Drawable {
+                  val rad = dp(prefs.getInt("kose", 9)).toFloat()
+                  // 1. Katman: En alttaki derin gölge tabanı
+                  val deepShadow = GradientDrawable().apply {
+                      cornerRadius = rad
+                      setColor(darken(color, 0.58f))
+                  }
+                  // 2. Katman: Tuşun 3D kalın yan/alt gövdesi (extrusion)
+                  val body3D = GradientDrawable().apply {
+                      cornerRadius = rad
+                      setColor(darken(color, 0.34f))
+                  }
+                  // 3. Katman: Üst parlak kenar (bevel ışık yansıması)
+                  val topBevel = GradientDrawable().apply {
+                      cornerRadius = rad
+                      setColor(lighten(color, 0.24f))
+                  }
+                  // 4. Katman: Hafif bombeli ana tuş yüzeyi ve dış kontur çizgisi
+                  val face = GradientDrawable(
+                      GradientDrawable.Orientation.TOP_BOTTOM,
+                      intArrayOf(lighten(color, 0.11f), color, darken(color, 0.08f))
+                  ).apply {
+                      cornerRadius = rad
+                      setStroke(dpF(0.8f), withAlpha(lighten(color, 0.32f), 170))
+                  }
+                  val ld = LayerDrawable(arrayOf<Drawable>(deepShadow, body3D, topBevel, face))
+                  if (pressed) {
+                      // Basılınca tuş içeri doğru çöker
+                      ld.setLayerInset(1, 0, dpF(2.5f), 0, 0)
+                      ld.setLayerInset(2, 0, dpF(2.5f), 0, dpF(1.0f))
+                      ld.setLayerInset(3, dpF(0.5f), dpF(3.2f), dpF(0.5f), dpF(1.0f))
+                  } else {
+                      // Normal halde dışa doğru çıkık 3D kabartma
+                      ld.setLayerInset(1, 0, dpF(1.0f), 0, dpF(1.2f))
+                      ld.setLayerInset(2, 0, 0, 0, dpF(3.8f))
+                      ld.setLayerInset(3, dpF(0.5f), dpF(1.2f), dpF(0.5f), dpF(3.8f))
+                  }
                   return ld
               }
 
@@ -529,39 +570,66 @@ jobs:
                   prefs.edit().putString("pano", clips.joinToString("\u0001")).apply()
               }
 
-              // ---------- orantılı düzen ----------
+              // ---------- orantılı düzen (kısayollar harflerin içine gizlendi, tuşlar büyüdü) ----------
               private fun layout(): List<List<K>> {
+                  // Alt sırada sadece 4 geniş, kalın 3D tuş: ?123 | GENİŞ BOŞLUK | . | ENTER
+                  // TR/EN ve Ayarlar '.' tuşunun altına, Emoji/Pano/Hazır Metinler Boşluk tuşunun altına gizlendi
                   val bottom = listOf(
-                      K(if (symbols) "ABC" else "?123", "SYM", 1.35f, true),
-                      K(if (lang == 0) "TR" else "EN", "LANG", 1.1f, true, "#SET"),
-                      K(",", ",", 1.0f, false, "#SET"),
-                      K(if (lang == 0) "Türkçe · 😊" else "English · 😊", "SPACE", 6.95f, false, "#EMOJI"),
-                      K(".", ".", 1.0f, false, "#PANO"),
-                      K("⏎", "ENTER", 1.6f, true)
+                      K(if (symbols) "ABC" else "?123", "SYM", 1.55f, true, "#SET", "⚙"),
+                      K(if (lang == 0) "Türkçe · 😊" else "English · 😊", "SPACE", 7.85f, false, "#EMOJI"),
+                      K(".", ".", 1.35f, false, "#LANG", if (lang == 0) "TR" else "EN"),
+                      K("⏎", "ENTER", 1.85f, true, "#PANO", "📋")
                   )
                   if (symbols) {
                       return listOf(
                           "1234567890".map { K("$it", "$it") },
                           listOf("@", "#", "₺", "_", "&", "-", "+", "(", ")", "/").map { K(it, it) },
-                          listOf("=", "*", "\"", "'", ":", ";", "!", "?", "%").map { K(it, it) } + K("⌫", "DEL", 1.35f, true),
+                          listOf("=", "*", "\"", "'", ":", ";", "!", "?", "%").map { K(it, it) } + K("⌫", "DEL", 1.45f, true),
                           bottom
                       )
                   }
                   val numRow = bool("rakam_satiri", false)
                   val uzun = bool("uzun_rakam", true) && !numRow
-                  fun letters(s: String, digits: Boolean): List<K> =
-                      s.mapIndexed { i, c -> K("$c", "$c", 1f, false, if (digits && uzun && i < 10) "${(i + 1) % 10}" else null) }
+                  fun topRowLetters(s: String): List<K> =
+                      s.mapIndexed { i, c ->
+                          val d = if (uzun && i < 10) "${(i + 1) % 10}" else null
+                          K("$c", "$c", 1f, false, d, d)
+                      }
+                  // Orta ve alt sıra harflerine de sık kullanılan semboller ve kısa yollar gizlendi
+                  val midHints = mapOf(
+                      'a' to "@", 's' to "#", 'd' to "₺", 'f' to "_", 'g' to "&",
+                      'h' to "-", 'j' to "+", 'k' to "(", 'l' to ")", 'ş' to "/", 'i' to "'"
+                  )
+                  val botHints = mapOf(
+                      'z' to "*", 'x' to "\"", 'c' to ":", 'v' to ";", 'b' to "!",
+                      'n' to "?", 'm' to ",", 'ö' to "#MOUSE", 'ç' to "#EDIT"
+                  )
+                  fun midRowLetters(s: String): List<K> =
+                      s.map { c ->
+                          val h = midHints[c]
+                          K("$c", "$c", 1f, false, h, h)
+                      }
+                  fun botRowLetters(s: String): List<K> =
+                      s.map { c ->
+                          when (val h = botHints[c]) {
+                              "#MOUSE" -> K("$c", "$c", 1f, false, "#MOUSE", "🖱")
+                              "#EDIT" -> K("$c", "$c", 1f, false, "#EDIT", "✎")
+                              null -> K("$c", "$c", 1f, false, null, null)
+                              else -> K("$c", "$c", 1f, false, h, h)
+                          }
+                      }
+
                   val r1 = if (lang == 0) "qwertyuıopğü" else "qwertyuiop"
                   val r2 = if (lang == 0) "asdfghjklşi" else "asdfghjkl"
                   val r3 = if (lang == 0) "zxcvbnmöç" else "zxcvbnm"
-                  val l2 = letters(r2, false)
-                  val row2 = if (lang == 0) l2 else listOf(K("", "PAD", 0.5f)) + l2 + K("", "PAD", 0.5f)
+                  val l2 = midRowLetters(r2)
+                  val row2 = if (lang == 0) l2 else listOf(K("", "PAD", 0.45f)) + l2 + K("", "PAD", 0.45f)
                   val shiftLabel = if (shiftMode == 0) "⇧" else if (shiftMode == 1) "⬆" else "⇪"
                   val rows = ArrayList<List<K>>()
                   if (numRow) rows.add("1234567890".map { K("$it", "$it") })
-                  rows.add(letters(r1, true))
+                  rows.add(topRowLetters(r1))
                   rows.add(row2)
-                  rows.add(listOf(K(shiftLabel, "SHIFT", 1.35f, true)) + letters(r3, false) + K("⌫", "DEL", 1.35f, true))
+                  rows.add(listOf(K(shiftLabel, "SHIFT", 1.45f, true)) + botRowLetters(r3) + K("⌫", "DEL", 1.45f, true))
                   rows.add(bottom)
                   return rows
               }
@@ -572,11 +640,11 @@ jobs:
                   sugViews.clear()
                   micView = null
                   val t = theme()
-                  val h = prefs.getInt("yuk", 56)
+                  val h = prefs.getInt("yuk", 58)
                   r.setBackgroundColor(t[0])
                   val extra = (resources.displayMetrics.widthPixels * 0.18f).toInt()
                   val one = prefs.getInt("tek_el", 0)
-                  r.setPadding(dp(2) + (if (one == 2) extra else 0), dp(2), dp(2) + (if (one == 1) extra else 0), dp(3))
+                  r.setPadding(dp(2) + (if (one == 2) extra else 0), dp(3), dp(2) + (if (one == 1) extra else 0), dp(4))
                   if (panel == 1 || panel == 2 || panel == 6) {
                       buildPanel(r, t, h)
                       return
@@ -618,19 +686,18 @@ jobs:
 
                   val box = FrameLayout(this)
                   box.layoutParams = params
-                  box.background = shape(fill, true)
+                  box.background = shape3D(fill, false)
 
-                  // Harf tuşunun arkasında / sağ üst köşesinde silik rakam etiketi
-                  val showHintDigit = k.long != null && k.long.length == 1 && k.long[0].isDigit()
-                  if (showHintDigit) {
+                  // Tuşun sağ üst köşesindeki silik ikincil etiket (rakam, sembol, 🖱, ✎ vb.)
+                  if (!k.hint.isNullOrEmpty()) {
                       val hint = TextView(this)
-                      hint.text = k.long
+                      hint.text = k.hint
                       hint.gravity = Gravity.TOP or Gravity.END
                       hint.includeFontPadding = false
                       hint.setPadding(0, dp(2), dp(4), 0)
                       hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
                       hint.typeface = Typeface.DEFAULT_BOLD
-                      hint.setTextColor(withAlpha(textColor, 115))
+                      hint.setTextColor(withAlpha(textColor, 130))
                       box.addView(
                           hint,
                           FrameLayout.LayoutParams(
@@ -645,17 +712,19 @@ jobs:
                   v.text = if (letter && shiftMode > 0) up(k.label) else k.label
                   v.gravity = Gravity.CENTER
                   v.includeFontPadding = false
-                  if (showHintDigit) v.setPadding(0, dp(5), 0, 0)
+                  // Harfin belirgin, dışa çıkık ve kalın 3D kabartmalı görünmesi için gölge ve ekstra kalın tipografi
+                  v.setShadowLayer(dp(2).toFloat(), 0f, dp(1).toFloat(), 0x99000000.toInt())
+                  v.setPadding(0, if (!k.hint.isNullOrEmpty()) dp(4) else 0, 0, dp(3))
                   v.setTextColor(textColor)
                   val size = when {
-                      k.code == "SPACE" -> 14f
-                      k.code == "SYM" || k.code == "LANG" -> 14f
-                      k.special -> 17f
-                      bold -> 22f
-                      else -> 19f
+                      k.code == "SPACE" -> 15f
+                      k.code == "SYM" -> 15f
+                      k.special -> 19f
+                      bold -> 25f
+                      else -> 21f
                   }
                   v.setTextSize(TypedValue.COMPLEX_UNIT_SP, size)
-                  v.typeface = if (bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+                  v.typeface = if (bold) Typeface.create(Typeface.DEFAULT, Typeface.BOLD) else Typeface.DEFAULT
                   box.addView(
                       v,
                       FrameLayout.LayoutParams(
@@ -665,31 +734,66 @@ jobs:
                   )
 
                   var downX = 0f
+                  var lastMouseX = 0f
+                  var lastMouseY = 0f
                   var moved = false
                   var longDone = false
+                  var mouseMode = false
+
                   val longRun = Runnable {
                       longDone = true
-                      box.alpha = 1f
                       feedback()
-                      doLong(k.long ?: "")
+                      if (k.long == "#MOUSE") {
+                          val ms = KalinMouseService.instance
+                          if (ms == null) {
+                              box.background = shape3D(fill, false)
+                              Toast.makeText(
+                                  this,
+                                  "Mouse için Erişilebilirlik ayarından 'Kalın Klavye Mouse İmleci'ni aç",
+                                  Toast.LENGTH_LONG
+                              ).show()
+                              try {
+                                  val i = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                                  i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                  startActivity(i)
+                              } catch (_: Exception) {
+                              }
+                          } else {
+                              mouseMode = true
+                              ms.startCursor()
+                          }
+                      } else {
+                          box.background = shape3D(fill, false)
+                          doLong(k.long ?: "")
+                      }
                   }
+
                   box.setOnTouchListener { _, e ->
                       when (e.action) {
                           MotionEvent.ACTION_DOWN -> {
-                              box.alpha = 0.6f
+                              box.background = shape3D(fill, true)
                               downX = e.rawX
+                              lastMouseX = e.rawX
+                              lastMouseY = e.rawY
                               moved = false
                               longDone = false
+                              mouseMode = false
                               feedback()
                               if (k.long != null) {
-                                  handler.postDelayed(longRun, 350)
+                                  handler.postDelayed(longRun, 320)
                               } else if (k.code != "SPACE") {
                                   press(k.code)
                                   if (k.code == "DEL") handler.postDelayed(repeat, 400)
                               }
                           }
                           MotionEvent.ACTION_MOVE -> {
-                              if (k.code == "SPACE") {
+                              if (mouseMode) {
+                                  val dx = (e.rawX - lastMouseX) * 2.4f
+                                  val dy = (e.rawY - lastMouseY) * 2.4f
+                                  lastMouseX = e.rawX
+                                  lastMouseY = e.rawY
+                                  KalinMouseService.instance?.moveBy(dx, dy)
+                              } else if (k.code == "SPACE") {
                                   val dx = e.rawX - downX
                                   if (abs(dx) > dp(18)) {
                                       moved = true
@@ -700,17 +804,25 @@ jobs:
                               }
                           }
                           MotionEvent.ACTION_UP -> {
-                              box.alpha = 1f
+                              box.background = shape3D(fill, false)
                               handler.removeCallbacks(repeat)
                               handler.removeCallbacks(longRun)
-                              if ((k.code == "SPACE" && !moved && !longDone) || (k.code != "SPACE" && k.long != null && !longDone)) {
+                              if (mouseMode) {
+                                  mouseMode = false
+                                  feedback()
+                                  KalinMouseService.instance?.clickAndHide()
+                              } else if ((k.code == "SPACE" && !moved && !longDone) || (k.code != "SPACE" && k.long != null && !longDone)) {
                                   press(k.code)
                               }
                           }
                           MotionEvent.ACTION_CANCEL -> {
-                              box.alpha = 1f
+                              box.background = shape3D(fill, false)
                               handler.removeCallbacks(repeat)
                               handler.removeCallbacks(longRun)
+                              if (mouseMode) {
+                                  mouseMode = false
+                                  KalinMouseService.instance?.hideCursor()
+                              }
                           }
                       }
                       true
@@ -723,6 +835,12 @@ jobs:
                       "#SET" -> { panel = 3; rebuild() }
                       "#EMOJI" -> { panel = 1; rebuild() }
                       "#PANO" -> { panel = 2; rebuild() }
+                      "#EDIT" -> { panel = 5; rebuild() }
+                      "#LANG" -> {
+                          prefs.edit().putInt("dil", 1 - lang).apply()
+                          Toast.makeText(this, if (lang == 0) "Dil: Türkçe" else "Language: English", Toast.LENGTH_SHORT).show()
+                          rebuild()
+                      }
                       else -> currentInputConnection?.commitText(l, 1)
                   }
               }
@@ -954,79 +1072,8 @@ jobs:
                   learnBigram(ic)
               }
 
-              private fun buildMouseButton(t: IntArray): TextView {
-                  val v = TextView(this)
-                  v.text = "🖱️"
-                  v.gravity = Gravity.CENTER
-                  v.setTextColor(t[2])
-                  v.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-                  v.typeface = Typeface.DEFAULT_BOLD
-                  v.background = shape(t[3], true)
-                  var lastX = 0f
-                  var lastY = 0f
-                  var active = false
-                  v.setOnTouchListener { _, e ->
-                      when (e.action) {
-                          MotionEvent.ACTION_DOWN -> {
-                              val ms = KalinMouseService.instance
-                              if (ms == null) {
-                                  Toast.makeText(
-                                      this,
-                                      "Mouse imleci için Erişilebilirlik ayarından 'Kalın Klavye Mouse İmleci'ni aç",
-                                      Toast.LENGTH_LONG
-                                  ).show()
-                                  try {
-                                      val i = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
-                                      i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                      startActivity(i)
-                                  } catch (_: Exception) {
-                                  }
-                                  false
-                              } else {
-                                  feedback()
-                                  v.alpha = 0.6f
-                                  lastX = e.rawX
-                                  lastY = e.rawY
-                                  active = true
-                                  ms.startCursor()
-                                  true
-                              }
-                          }
-                          MotionEvent.ACTION_MOVE -> {
-                              if (active) {
-                                  val dx = (e.rawX - lastX) * 2.4f
-                                  val dy = (e.rawY - lastY) * 2.4f
-                                  lastX = e.rawX
-                                  lastY = e.rawY
-                                  KalinMouseService.instance?.moveBy(dx, dy)
-                              }
-                              true
-                          }
-                          MotionEvent.ACTION_UP -> {
-                              v.alpha = 1f
-                              if (active) {
-                                  active = false
-                                  feedback()
-                                  KalinMouseService.instance?.clickAndHide()
-                              }
-                              true
-                          }
-                          MotionEvent.ACTION_CANCEL -> {
-                              v.alpha = 1f
-                              if (active) {
-                                  active = false
-                                  KalinMouseService.instance?.hideCursor()
-                              }
-                              true
-                          }
-                          else -> false
-                      }
-                  }
-                  return v
-              }
-
               private fun sugBar(t: IntArray, h: Int): View {
-                  val bh = (h * 0.65f).toInt()
+                  val bh = (h * 0.68f).toInt()
                   val lr = LinearLayout(this)
                   lr.orientation = LinearLayout.HORIZONTAL
                   if (bool("google_ok", true)) lr.addView(chip("G", t, false, 15f) { openGoogle() }, lp(0.75f, bh))
@@ -1035,20 +1082,19 @@ jobs:
                       v.gravity = Gravity.CENTER
                       v.setTextColor(t[2])
                       v.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+                      v.typeface = Typeface.DEFAULT_BOLD
                       v.maxLines = 1
                       v.ellipsize = TextUtils.TruncateAt.END
-                      v.background = shape(t[1], false)
+                      v.background = shape3D(t[1], false)
                       v.setOnClickListener { feedback(); applySug(i) }
                       sugViews.add(v)
-                      lr.addView(v, lp(1.65f, bh))
+                      lr.addView(v, lp(1.9f, bh))
                   }
-                  // Sürükle-bırak Mouse tuşu, Kalem (✎) ve sağ üst köşede Ses (🎤)
-                  lr.addView(buildMouseButton(t), lp(0.82f, bh))
-                  lr.addView(chip("✎", t, false, 16f) { panel = 5; rebuild() }, lp(0.78f, bh))
+                  // Sağ üst köşede kalın 3D Ses (Mikrofon) tuşu; uzun basınca Hızlı Ayarlar açılır
                   val mv = chip(if (listening) "🔴" else "🎤", t, listening, 16f) { toggleMic() }
                   mv.setOnLongClickListener { feedback(); panel = 3; rebuild(); true }
                   micView = mv
-                  lr.addView(mv, lp(0.88f, bh))
+                  lr.addView(mv, lp(0.95f, bh))
                   return lr
               }
 
@@ -1260,7 +1306,7 @@ jobs:
                       tv.setTextColor(t[2])
                       tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
                       tv.setPadding(dp(10), dp(10), dp(10), dp(10))
-                      tv.background = shape(t[1], true)
+                      tv.background = shape3D(t[1], false)
                       val l = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
                       l.setMargins(dp(2), dp(2), dp(2), dp(2))
                       tv.layoutParams = l
@@ -1378,7 +1424,8 @@ jobs:
                   v.setTextColor(if (on) 0xFFFFFFFF.toInt() else t[2])
                   v.setTextSize(TypedValue.COMPLEX_UNIT_SP, size)
                   v.typeface = Typeface.DEFAULT_BOLD
-                  v.background = shape(if (on) t[4] else t[3], true)
+                  v.setShadowLayer(dp(1).toFloat(), 0f, dp(1).toFloat(), 0x80000000.toInt())
+                  v.background = shape3D(if (on) t[4] else t[3], false)
                   v.setOnClickListener { feedback(); click() }
                   return v
               }
@@ -1401,7 +1448,7 @@ jobs:
                   tv.setTextColor(t[2])
                   tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
                   tv.setPadding(dp(10), dp(10), dp(10), dp(10))
-                  tv.background = shape(t[1], true)
+                  tv.background = shape3D(t[1], false)
                   val l = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
                   l.setMargins(dp(2), dp(2), dp(2), dp(2))
                   tv.layoutParams = l
@@ -1519,7 +1566,7 @@ jobs:
                       v.setTextColor(c[2])
                       v.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
                       v.typeface = Typeface.DEFAULT_BOLD
-                      v.background = shape(c[1], true)
+                      v.background = shape3D(c[1], false)
                       val p = LinearLayout.LayoutParams(dp(88), dp(42))
                       p.setMargins(dp(2), dp(2), dp(2), dp(2))
                       v.layoutParams = p
@@ -1673,7 +1720,7 @@ jobs:
                   }
 
                   col.addView(label("Kalın Klavye", 26f, true))
-                  col.addView(label("Tüm premium özellikler açık."))
+                  col.addView(label("3D kabartmalı kalın tuşlar ve gizli kısayollar aktif."))
 
                   button("1. Klavyeyi etkinleştir") { startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) }
                   button("2. Klavyeyi seç") {
@@ -1700,8 +1747,8 @@ jobs:
                   }
 
                   col.addView(label("Görünüm", 18f, true))
-                  seek("Tuş yüksekliği", "yuk", 40, 80, 56)
-                  seek("Tuş köşe yuvarlaklığı", "kose", 0, 20, 8)
+                  seek("Tuş yüksekliği", "yuk", 40, 80, 58)
+                  seek("Tuş köşe yuvarlaklığı", "kose", 0, 20, 9)
                   sw("Kalın ve büyük yazı", "kalin", true)
 
                   val tekEl = listOf("Kapalı", "Sol el", "Sağ el")
@@ -1742,7 +1789,7 @@ jobs:
                   col.addView(hz)
 
                   col.addView(label("İpuçları", 18f, true))
-                  col.addView(label("• Üst sıra harflerin sağ üst köşesinde silik rakamlar görünür; uzun basınca o rakam yazılır\n• Üst çubuktaki 🖱️ tuşuna basılı tutup parmağını gezdir: ekranda mouse imleci çıkar, yazı alanına gelince dikey yazı imlecine (I) dönüşür, parmağını bıraktığın noktaya otomatik tıklar\n• Boşluk tuşuna uzun bas: 😊 emoji, pano ve hazır metinler\n• Boşluk tuşunda parmağını sağa/sola kaydır: imleci taşır\n• Nokta (.) tuşuna uzun bas: 📋 pano geçmişi\n• Virgüle veya TR/EN tuşuna uzun bas: hızlı ayarlar\n• Sağ üst köşedeki 🎤 tuşu: sesle yazma\n• Shift'e çift dokun: Caps Lock\n• Öneri çubuğundaki G: Google önerileri, arama ve çeviri\n• Yanlış düzeltmeyi geri almak için hemen ⌫ bas\n• Sağ üstteki ✎ tuşu: seç, kopyala, yapıştır ve yön okları", 14f))
+                  col.addView(label("• 'Ö' harfine uzun basıp parmağını gezdir: Mouse imleci (🖱) aktif olur, yazı alanında dikey çizgiye (I) dönüşür, parmağını bıraktığın yere tıklar\n• 'Ç' harfine uzun bas: Metin düzenleme / ok tuşları (✎)\n• Üst sıra harflere uzun bas: Rakamlar (1-0), orta/alt sıra harflere uzun bas: semboller (@, #, ₺, ?, ! vb.)\n• Nokta (.) tuşuna uzun bas: TR / EN dil değiştir\n• '?123' tuşuna uzun bas: Hızlı ayarlar (⚙)\n• Enter (⏎) tuşuna uzun bas: Pano geçmişi (📋)\n• Boşluk tuşuna uzun bas: 😊 Emoji, pano ve hazır metinler\n• Boşluk tuşunda parmağını sağa/sola kaydır: İmleci taşır", 14f))
 
                   col.addView(label("Deneme alanı", 18f, true))
                   val et = EditText(this)

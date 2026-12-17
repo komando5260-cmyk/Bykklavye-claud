@@ -23,8 +23,8 @@ jobs:
                   applicationId = "com.umit.kalinklavye"
                   minSdk = 24
                   targetSdk = 34
-                  versionCode = 11
-                  versionName = "2.9"
+                  versionCode = 12
+                  versionName = "3.0"
               }
               compileOptions {
                   sourceCompatibility = JavaVersion.VERSION_17
@@ -415,6 +415,9 @@ jobs:
               private var learnedDirty = 0
               private var smart = true
               private var lastCorr: Pair<String, String>? = null
+              private var lastClipText: String? = null
+              private var lastClipTime = 0L
+              private var showClipChip = false
 
               private val sugViews = ArrayList<TextView>()
               private var sugList: List<String> = emptyList()
@@ -821,12 +824,19 @@ jobs:
               // ---------- pano ----------
               private fun readClip() {
                   try {
-                      val t = cm.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()
+                      val t = cm.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()?.trim()
                       if (!t.isNullOrBlank()) {
+                          val isNew = clips.firstOrNull() != t
                           clips.remove(t)
                           clips.add(0, t)
                           while (clips.size > 20) clips.removeAt(clips.size - 1)
                           saveClips()
+                          if (isNew || System.currentTimeMillis() - lastClipTime < 120_000L) {
+                              lastClipText = t
+                              lastClipTime = System.currentTimeMillis()
+                              showClipChip = true
+                              handler.post { if (panel == 0) build() }
+                          }
                       }
                   } catch (_: Exception) {
                   }
@@ -1457,7 +1467,18 @@ jobs:
                   lr.orientation = LinearLayout.HORIZONTAL
                   if (bool("google_ok", true)) lr.addView(chip("G", t, false, 15f) { openGoogle() }, lp(0.72f, bh))
                   if (bool("ai_aktif", true)) lr.addView(chip("✨", t, false, 15f) { openAi() }, lp(0.75f, bh))
-                  if (bool("oneri_bar", true)) {
+                  val freshClip = showClipChip && !lastClipText.isNullOrBlank() &&
+                      (System.currentTimeMillis() - lastClipTime < 120_000L)
+                  if (freshClip && bool("pano_aktif", true)) {
+                      val preview = "📋 " + (lastClipText ?: "").replace("\n", " ").take(22)
+                      val cv = chip(preview, t, true, 13.5f) {
+                          currentInputConnection?.commitText(lastClipText ?: "", 1)
+                          typedBuf.setLength(0)
+                          showClipChip = false
+                          rebuild()
+                      }
+                      lr.addView(cv, lp(5.55f, bh))
+                  } else if (bool("oneri_bar", true)) {
                       for (i in 0..2) {
                           val v = TextView(this)
                           v.gravity = Gravity.CENTER
@@ -2321,7 +2342,7 @@ jobs:
                       return et
                   }
 
-                  col.addView(label("Kalın Klavye v2.9 (HyperOS Tam Uyumlu İkon)", 26f, true))
+                  col.addView(label("Kalın Klavye v3.0 (HyperOS Tam Uyumlu İkon)", 26f, true))
                   col.addView(label("Sıfır gecikmeli yazma ve hızlanan silme motoru, tuş büyüteç balonu, canlı internet tahmini ve yapay zeka desteği."))
 
                   button("1. Klavyeyi etkinleştir") { startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) }

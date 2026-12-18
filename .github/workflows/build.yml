@@ -23,8 +23,8 @@ jobs:
                   applicationId = "com.umit.kalinklavye"
                   minSdk = 24
                   targetSdk = 34
-                  versionCode = 18
-                  versionName = "3.6"
+                  versionCode = 19
+                  versionName = "3.7"
               }
               compileOptions {
                   sourceCompatibility = JavaVersion.VERSION_17
@@ -1065,7 +1065,7 @@ jobs:
                       if (hChar != null && !hChar.startsWith("#")) {
                           showKeyPopup(box, hChar, t)
                       }
-                      if (isCharKey) {
+                      if (isCharKey && k.long == null) {
                           currentInputConnection?.deleteSurroundingText(1, 0)
                           if (typedBuf.isNotEmpty()) typedBuf.deleteCharAt(typedBuf.length - 1)
                       }
@@ -1104,7 +1104,7 @@ jobs:
                               if (isCharKey) {
                                   val curLabel = if (letter && shiftMode > 0) up(k.label) else k.label
                                   showKeyPopup(box, curLabel, t)
-                                  press(k.code)
+                                  if (k.long == null) press(k.code)
                               }
                               downX = e.rawX
                               lastMouseX = e.rawX
@@ -1152,7 +1152,7 @@ jobs:
                                   mouseMode = false
                                   feedback()
                                   KalinMouseService.instance?.clickAndHide()
-                              } else if ((k.code == "SPACE" && !moved && !longDone) || (!isCharKey && k.code != "SPACE" && k.long != null && !longDone)) {
+                              } else if ((k.code == "SPACE" && !moved && !longDone) || (k.code != "SPACE" && k.long != null && !longDone)) {
                                   press(k.code)
                               }
                           }
@@ -2721,7 +2721,7 @@ jobs:
                       return et
                   }
 
-                  col.addView(label("Kalın Klavye v3.6 (Otomatik Güncelleme Uyumlu)", 26f, true))
+                  col.addView(label("Kalın Klavye v3.7 (Büyük Harf Uzun Basma Düzeltmesi)", 26f, true))
                   col.addView(label("Sıfır gecikmeli yazma ve hızlanan silme motoru, tuş büyüteç balonu, canlı internet tahmini ve yapay zeka desteği."))
 
                   button("1. Klavyeyi etkinleştir") { startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) }

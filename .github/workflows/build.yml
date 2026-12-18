@@ -23,8 +23,8 @@ jobs:
                   applicationId = "com.umit.kalinklavye"
                   minSdk = 24
                   targetSdk = 34
-                  versionCode = 17
-                  versionName = "3.5"
+                  versionCode = 18
+                  versionName = "3.6"
               }
               compileOptions {
                   sourceCompatibility = JavaVersion.VERSION_17
@@ -2721,7 +2721,7 @@ jobs:
                       return et
                   }
 
-                  col.addView(label("Kalın Klavye v3.4 (HyperOS Tam Uyumlu İkon)", 26f, true))
+                  col.addView(label("Kalın Klavye v3.6 (Otomatik Güncelleme Uyumlu)", 26f, true))
                   col.addView(label("Sıfır gecikmeli yazma ve hızlanan silme motoru, tuş büyüteç balonu, canlı internet tahmini ve yapay zeka desteği."))
 
                   button("1. Klavyeyi etkinleştir") { startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) }
@@ -3143,7 +3143,11 @@ jobs:
           java-version: 17
       - name: Sabit imza dosyasi olustur
         run: |
-          keytool -genkeypair -v -keystore app/kalin-sabit.keystore -alias kalin -keyalg RSA -keysize 2048 -validity 10000 -storepass kalinklavye2026 -keypass kalinklavye2026 -dname "CN=Umit Yilmaz, OU=KalinKlavye, O=Umit, L=Istanbul, S=Istanbul, C=TR" -startdate "2026/01/01 00:00:00" 
+          if [ ! -f app/kalin-sabit.keystore ]; then
+            keytool -genkeypair -v -keystore app/kalin-sabit.keystore -alias kalin -keyalg RSA -keysize 2048 -validity 10000 -storepass kalinklavye2026 -keypass kalinklavye2026 -dname "CN=Umit Yilmaz, OU=KalinKlavye, O=Umit, L=Istanbul, S=Istanbul, C=TR" -startdate "2026/01/01 00:00:00"
+          else
+            echo "Mevcut sabit imza dosyasi kullaniliyor."
+          fi
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: 8.7

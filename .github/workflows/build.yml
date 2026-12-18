@@ -23,8 +23,8 @@ jobs:
                   applicationId = "com.umit.kalinklavye"
                   minSdk = 24
                   targetSdk = 34
-                  versionCode = 13
-                  versionName = "3.1"
+                  versionCode = 14
+                  versionName = "3.2"
               }
               compileOptions {
                   sourceCompatibility = JavaVersion.VERSION_17
@@ -486,8 +486,8 @@ jobs:
                           press("DEL", fromRepeat = true)
                       }
                       val delay = when {
-                          delCount < 5 -> 42L
-                          delCount < 12 -> 24L
+                          delCount < 5 -> 30L
+                          delCount < 12 -> 18L
                           else -> 32L
                       }
                       handler.postDelayed(this, delay)
@@ -1044,6 +1044,10 @@ jobs:
                       if (hChar != null && !hChar.startsWith("#")) {
                           showKeyPopup(box, hChar, t)
                       }
+                      if (isCharKey) {
+                          currentInputConnection?.deleteSurroundingText(1, 0)
+                          if (typedBuf.isNotEmpty()) typedBuf.deleteCharAt(typedBuf.length - 1)
+                      }
                       if (k.long == "#MOUSE") {
                           hideKeyPopupDelayed(0)
                           val ms = KalinMouseService.instance
@@ -1075,11 +1079,11 @@ jobs:
                   box.setOnTouchListener { _, e ->
                       when (e.action) {
                           MotionEvent.ACTION_DOWN -> {
-                              box.background = shape3D(fill, true)
-                              box.translationY = dpF(2.0f).toFloat()
+                              box.alpha = 0.72f
                               if (isCharKey) {
                                   val curLabel = if (letter && shiftMode > 0) up(k.label) else k.label
                                   showKeyPopup(box, curLabel, t)
+                                  press(k.code)
                               }
                               downX = e.rawX
                               lastMouseX = e.rawX
@@ -1089,12 +1093,12 @@ jobs:
                               mouseMode = false
                               feedback()
                               if (k.long != null) {
-                                  handler.postDelayed(longRun, 300)
-                              } else if (k.code != "SPACE") {
+                                  handler.postDelayed(longRun, 230)
+                              } else if (k.code != "SPACE" && !isCharKey) {
                                   if (k.code == "DEL") {
                                       delCount = 0
                                       press("DEL")
-                                      handler.postDelayed(repeat, 340)
+                                      handler.postDelayed(repeat, 260)
                                   } else {
                                       press(k.code)
                                   }
@@ -1109,7 +1113,7 @@ jobs:
                                   KalinMouseService.instance?.moveBy(dx, dy)
                               } else if (k.code == "SPACE" && bool("kaydir_imlec", true)) {
                                   val dx = e.rawX - downX
-                                  if (abs(dx) > dp(16)) {
+                                  if (abs(dx) > dp(14)) {
                                       moved = true
                                       handler.removeCallbacks(longRun)
                                       sendDownUpKeyEvents(if (dx > 0) KeyEvent.KEYCODE_DPAD_RIGHT else KeyEvent.KEYCODE_DPAD_LEFT)
@@ -1119,22 +1123,20 @@ jobs:
                               }
                           }
                           MotionEvent.ACTION_UP -> {
-                              box.background = shape3D(fill, false)
-                              box.translationY = 0f
-                              hideKeyPopupDelayed(55L)
+                              box.alpha = 1f
+                              hideKeyPopupDelayed(35L)
                               handler.removeCallbacks(repeat)
                               handler.removeCallbacks(longRun)
                               if (mouseMode) {
                                   mouseMode = false
                                   feedback()
                                   KalinMouseService.instance?.clickAndHide()
-                              } else if ((k.code == "SPACE" && !moved && !longDone) || (k.code != "SPACE" && k.long != null && !longDone)) {
+                              } else if ((k.code == "SPACE" && !moved && !longDone) || (!isCharKey && k.code != "SPACE" && k.long != null && !longDone)) {
                                   press(k.code)
                               }
                           }
                           MotionEvent.ACTION_CANCEL -> {
-                              box.background = shape3D(fill, false)
-                              box.translationY = 0f
+                              box.alpha = 1f
                               hideKeyPopupDelayed(0L)
                               handler.removeCallbacks(repeat)
                               handler.removeCallbacks(longRun)
@@ -1377,7 +1379,7 @@ jobs:
               private fun scheduleSugUpdate() {
                   if (sugViews.isEmpty()) return
                   handler.removeCallbacks(sugDebounceRun)
-                  handler.postDelayed(sugDebounceRun, 45L)
+                  handler.postDelayed(sugDebounceRun, 110L)
               }
 
               private fun updateSugNow() {
@@ -2353,7 +2355,7 @@ jobs:
                       return et
                   }
 
-                  col.addView(label("Kalın Klavye v3.1 (HyperOS Tam Uyumlu İkon)", 26f, true))
+                  col.addView(label("Kalın Klavye v3.2 (HyperOS Tam Uyumlu İkon)", 26f, true))
                   col.addView(label("Sıfır gecikmeli yazma ve hızlanan silme motoru, tuş büyüteç balonu, canlı internet tahmini ve yapay zeka desteği."))
 
                   button("1. Klavyeyi etkinleştir") { startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) }

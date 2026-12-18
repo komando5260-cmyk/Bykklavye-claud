@@ -23,8 +23,8 @@ jobs:
                   applicationId = "com.umit.kalinklavye"
                   minSdk = 24
                   targetSdk = 34
-                  versionCode = 16
-                  versionName = "3.4"
+                  versionCode = 17
+                  versionName = "3.5"
               }
               compileOptions {
                   sourceCompatibility = JavaVersion.VERSION_17
@@ -330,6 +330,9 @@ jobs:
           import android.content.Intent
           import android.content.SharedPreferences
           import android.content.pm.PackageManager
+          import android.graphics.Canvas
+          import android.graphics.Paint
+          import android.graphics.Path
           import android.graphics.Typeface
           import android.graphics.drawable.Drawable
           import android.graphics.drawable.GradientDrawable
@@ -394,7 +397,7 @@ jobs:
               private var numpad = false
               private var shiftMode = 0 // 0 kapalı, 1 tek harf, 2 caps lock
               private var lastShift = 0L
-              private var panel = 0 // 0 tuşlar, 1 emoji, 2 pano, 3 hızlı ayarlar, 4 google, 5 düzenleme, 6 hazır metin, 7 AI paneli
+              private var panel = 0 // 0 tuşlar, 1 emoji, 2 pano, 3 hızlı ayarlar, 4 google, 5 düzenleme, 6 hazır metin, 7 AI paneli, 8 el yazısı
               private var listening = false
               private var micContinuous = false
               private var muted = false
@@ -434,6 +437,15 @@ jobs:
               private var aiList: List<String> = emptyList()
               private var aiStatus = ""
               private var aiReq = 0
+
+              private val hwStrokes = ArrayList<ArrayList<Triple<Float, Float, Long>>>()
+              private var hwResults: List<String> = emptyList()
+              private var hwStatus = ""
+              private var hwReq = 0
+              private var hwStartTime = 0L
+              private var hwCanvasView: HandwritingView? = null
+              private var hwCommittedLen = 0
+              private val hwRecogRun = Runnable { recognizeHandwriting() }
 
               private val bigram = HashMap<String, Int>()
               private var autoSpace = false
@@ -878,10 +890,15 @@ jobs:
                   val mouseAktif = bool("mouse_aktif", true)
                   val editAktif = bool("edit_aktif", true)
 
+                  val hwAktif = bool("elyazisi_aktif", true)
                   fun topRowLetters(s: String): List<K> =
                       s.mapIndexed { i, c ->
-                          val d = if (uzun && i < 10) "${(i + 1) % 10}" else null
-                          K("$c", "$c", 1f, false, d, d)
+                          if (c == 'ğ' && hwAktif) {
+                              K("$c", "$c", 1f, false, "#HW", "✍")
+                          } else {
+                              val d = if (uzun && i < 10) "${(i + 1) % 10}" else null
+                              K("$c", "$c", 1f, false, d, d)
+                          }
                       }
                   val midHints = mapOf(
                       'a' to "@", 's' to "#", 'd' to "₺", 'f' to "_", 'g' to "&",
@@ -951,6 +968,10 @@ jobs:
                   }
                   if (panel == 7) {
                       buildAi(r, t, h)
+                      return
+                  }
+                  if (panel == 8) {
+                      buildHandwriting(r, t, h)
                       return
                   }
                   val bold = bool("kalin", true)
@@ -1157,6 +1178,7 @@ jobs:
                       "#EMOJI" -> { if (bool("emoji_aktif", true)) { panel = 1; rebuild() } }
                       "#PANO" -> { if (bool("pano_aktif", true)) { panel = 2; rebuild() } }
                       "#EDIT" -> { if (bool("edit_aktif", true)) { panel = 5; rebuild() } }
+                      "#HW" -> { if (bool("elyazisi_aktif", true)) { openHandwriting() } }
                       "#LANG" -> {
                           prefs.edit().putInt("dil", 1 - lang).apply()
                           typedBuf.setLength(0)
@@ -1744,6 +1766,288 @@ jobs:
                   r.addView(sv, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(h * 4)))
               }
 
+              // ---------- El Yazısı (Kalemle Çizerek Yazma) Paneli ----------
+              private fun openHandwriting() {
+                  panel = 8
+                  hwStrokes.clear()
+                  hwResults = emptyList()
+                  hwStatus = "Parmağınla sayı veya kelime çiz (ör: 650 veya sevmek)"
+                  hwCommittedLen = 0
+                  hwStartTime = SystemClock.uptimeMillis()
+                  rebuild()
+              }
+
+              private fun clearHandwriting() {
+                  handler.removeCallbacks(hwRecogRun)
+                  hwStrokes.clear()
+                  hwResults = emptyList()
+                  hwStatus = "Parmağınla sayı veya kelime çiz"
+                  hwCommittedLen = 0
+                  hwStartTime = SystemClock.uptimeMillis()
+                  hwCanvasView?.invalidate()
+                  rebuild()
+              }
+
+              private fun recognizeHandwriting() {
+                  if (hwStrokes.isEmpty()) return
+                  val w = (hwCanvasView?.width ?: 900).coerceAtLeast(300)
+                  val h = (hwCanvasView?.height ?: 400).coerceAtLeast(180)
+                  val id = ++hwReq
+                  val langCode = if (lang == 0) "tr" else "en"
+                  val snapshot = hwStrokes.map { it.toList() }
+                  netExec.execute {
+                      try {
+                          val ink = JSONArray()
+                          for (st in snapshot) {
+                              if (st.isEmpty()) continue
+                              val xs = JSONArray()
+                              val ys = JSONArray()
+                              val ts = JSONArray()
+                              for (pt in st) {
+                                  xs.put(pt.first.toInt())
+                                  ys.put(pt.second.toInt())
+                                  ts.put(pt.third.toInt())
+                              }
+                              val one = JSONArray()
+                              one.put(xs)
+                              one.put(ys)
+                              one.put(ts)
+                              ink.put(one)
+                          }
+                          val req = JSONObject().apply {
+                              put("app_version", 0.4)
+                              put("api_level", "537.36")
+                              put("device", "android")
+                              put("input_type", 0)
+                              put("options", "enable_pre_space")
+                              put("requests", JSONArray().apply {
+                                  put(JSONObject().apply {
+                                      put("writing_guide", JSONObject().apply {
+                                          put("writing_area_width", w)
+                                          put("writing_area_height", h)
+                                      })
+                                      put("ink", ink)
+                                      put("language", langCode)
+                                  })
+                              })
+                          }
+                          val u = URL("https://inputtools.google.com/request?ime=handwriting&app=mobilesearch&cs=1&oe=UTF-8")
+                          val c = u.openConnection() as HttpURLConnection
+                          c.requestMethod = "POST"
+                          c.setRequestProperty("Content-Type", "application/json")
+                          c.connectTimeout = 4000
+                          c.readTimeout = 4000
+                          c.doOutput = true
+                          c.outputStream.write(req.toString().toByteArray(Charsets.UTF_8))
+                          val resp = c.inputStream.bufferedReader(Charsets.UTF_8).readText()
+                          c.disconnect()
+
+                          val arr = JSONArray(resp)
+                          val parsed = ArrayList<String>()
+                          if (arr.length() >= 2 && arr.getString(0) == "SUCCESS") {
+                              val cands = arr.getJSONArray(1).getJSONArray(0).getJSONArray(1)
+                              for (i in 0 until cands.length()) {
+                                  val s = cands.getString(i).trim()
+                                  if (s.isNotEmpty() && !parsed.contains(s)) parsed.add(s)
+                                  if (parsed.size >= 4) break
+                              }
+                          }
+                          handler.post {
+                              if (id == hwReq && panel == 8) {
+                                  hwResults = parsed
+                                  if (parsed.isNotEmpty()) {
+                                      val top = parsed[0]
+                                      hwStatus = ""
+                                      val ic = currentInputConnection
+                                      if (ic != null) {
+                                          if (hwCommittedLen > 0) ic.deleteSurroundingText(hwCommittedLen, 0)
+                                          ic.commitText(top, 1)
+                                          hwCommittedLen = top.length
+                                          typedBuf.setLength(0)
+                                      }
+                                  } else {
+                                      hwStatus = "Tanınamadı, tekrar çiz"
+                                  }
+                                  updateHwBarOnly()
+                              }
+                          }
+                      } catch (_: Exception) {
+                          handler.post {
+                              if (id == hwReq && panel == 8) {
+                                  hwStatus = "İnternet gerekli (el yazısı tanıma)"
+                                  updateHwBarOnly()
+                              }
+                          }
+                      }
+                  }
+              }
+
+              private var hwCandRow: LinearLayout? = null
+              private var hwCandTheme: IntArray? = null
+              private var hwCandH = 58
+
+              private fun updateHwBarOnly() {
+                  val row = hwCandRow ?: return
+                  val t = hwCandTheme ?: theme()
+                  val bh = (hwCandH * 0.68f).toInt()
+                  row.removeAllViews()
+                  if (hwResults.isEmpty()) {
+                      val info = TextView(this)
+                      info.text = hwStatus
+                      info.gravity = Gravity.CENTER
+                      info.setTextColor(t[2])
+                      info.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                      info.maxLines = 1
+                      info.ellipsize = TextUtils.TruncateAt.END
+                      row.addView(info, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(bh)))
+                  } else {
+                      for (cand in hwResults.take(3)) {
+                          row.addView(chip(cand, t, false, 15f) {
+                              val ic = currentInputConnection
+                              if (ic != null) {
+                                  if (hwCommittedLen > 0) ic.deleteSurroundingText(hwCommittedLen, 0)
+                                  ic.commitText(cand, 1)
+                                  hwCommittedLen = cand.length
+                                  typedBuf.setLength(0)
+                              }
+                          }, lp(1f, bh))
+                      }
+                  }
+              }
+
+              private fun buildHandwriting(r: LinearLayout, t: IntArray, h: Int) {
+                  val bh = (h * 0.72f).toInt()
+                  val top = LinearLayout(this)
+                  top.orientation = LinearLayout.HORIZONTAL
+                  top.addView(chip("⬅", t, false) {
+                      handler.removeCallbacks(hwRecogRun)
+                      panel = 0
+                      rebuild()
+                  }, lp(0.75f, bh))
+                  top.addView(chip("⌫", t, false) {
+                      handler.removeCallbacks(hwRecogRun)
+                      if (hwStrokes.isNotEmpty()) {
+                          hwStrokes.removeAt(hwStrokes.size - 1)
+                          hwCanvasView?.invalidate()
+                          if (hwStrokes.isEmpty()) {
+                              if (hwCommittedLen > 0) {
+                                  currentInputConnection?.deleteSurroundingText(hwCommittedLen, 0)
+                                  hwCommittedLen = 0
+                              }
+                              hwResults = emptyList()
+                              hwStatus = "Parmağınla sayı veya kelime çiz"
+                              updateHwBarOnly()
+                          } else {
+                              handler.postDelayed(hwRecogRun, 250)
+                          }
+                      } else {
+                          press("DEL")
+                      }
+                  }, lp(0.85f, bh))
+                  top.addView(chip("🗑", t, false) { clearHandwriting() }, lp(0.8f, bh))
+                  top.addView(chip("Boşluk", t, false, 13f) {
+                      currentInputConnection?.commitText(" ", 1)
+                      hwCommittedLen = 0
+                      hwStrokes.clear()
+                      hwResults = emptyList()
+                      hwStartTime = SystemClock.uptimeMillis()
+                      hwCanvasView?.invalidate()
+                      hwStatus = "Yeni kelime çiz"
+                      updateHwBarOnly()
+                  }, lp(1.25f, bh))
+                  top.addView(chip("⏎", t, true, 16f) {
+                      hwCommittedLen = 0
+                      hwStrokes.clear()
+                      hwResults = emptyList()
+                      press("ENTER")
+                  }, lp(0.95f, bh))
+                  r.addView(top)
+
+                  val candRow = LinearLayout(this)
+                  candRow.orientation = LinearLayout.HORIZONTAL
+                  hwCandRow = candRow
+                  hwCandTheme = t
+                  hwCandH = h
+                  r.addView(candRow)
+                  updateHwBarOnly()
+
+                  val cv = HandwritingView(this, t)
+                  hwCanvasView = cv
+                  val canvasH = dp((h * 3.1f).toInt())
+                  val p = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, canvasH)
+                  p.setMargins(dp(3), dp(3), dp(3), dp(3))
+                  r.addView(cv, p)
+              }
+
+              private inner class HandwritingView(ctx: Context, private val t: IntArray) : View(ctx) {
+                  private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                      color = t[4]
+                      style = Paint.Style.STROKE
+                      strokeWidth = 6.5f * density
+                      strokeCap = Paint.Cap.ROUND
+                      strokeJoin = Paint.Join.ROUND
+                  }
+                  private val guidePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                      color = withAlpha(t[2], 45)
+                      style = Paint.Style.STROKE
+                      strokeWidth = 1.5f * density
+                  }
+                  private val path = Path()
+
+                  init {
+                      background = GradientDrawable().apply {
+                          cornerRadius = dp(12).toFloat()
+                          setColor(darken(t[1], 0.12f))
+                          setStroke(dpF(1.2f), withAlpha(t[2], 65))
+                      }
+                  }
+
+                  override fun onDraw(canvas: Canvas) {
+                      super.onDraw(canvas)
+                      val midY = height * 0.55f
+                      canvas.drawLine(dp(12).toFloat(), midY, (width - dp(12)).toFloat(), midY, guidePaint)
+                      for (st in hwStrokes) {
+                          if (st.isEmpty()) continue
+                          path.reset()
+                          path.moveTo(st[0].first, st[0].second)
+                          for (i in 1 until st.size) {
+                              path.lineTo(st[i].first, st[i].second)
+                          }
+                          canvas.drawPath(path, linePaint)
+                      }
+                  }
+
+                  override fun onTouchEvent(e: MotionEvent): Boolean {
+                      val x = e.x.coerceIn(0f, width.toFloat())
+                      val y = e.y.coerceIn(0f, height.toFloat())
+                      val dt = (SystemClock.uptimeMillis() - hwStartTime).coerceAtLeast(0L)
+                      when (e.action) {
+                          MotionEvent.ACTION_DOWN -> {
+                              handler.removeCallbacks(hwRecogRun)
+                              if (hwStrokes.isEmpty()) hwStartTime = SystemClock.uptimeMillis()
+                              val st = ArrayList<Triple<Float, Float, Long>>()
+                              st.add(Triple(x, y, 0L))
+                              hwStrokes.add(st)
+                              invalidate()
+                              return true
+                          }
+                          MotionEvent.ACTION_MOVE -> {
+                              hwStrokes.lastOrNull()?.add(Triple(x, y, dt))
+                              invalidate()
+                              return true
+                          }
+                          MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                              hwStrokes.lastOrNull()?.add(Triple(x, y, dt))
+                              invalidate()
+                              handler.removeCallbacks(hwRecogRun)
+                              handler.postDelayed(hwRecogRun, 420)
+                              return true
+                          }
+                      }
+                      return super.onTouchEvent(e)
+                  }
+              }
+
               // ---------- hazır metin, emoji geçmişi, düzenleme araçları ----------
               private fun snippets(): List<String> =
                   (prefs.getString("hazir", "") ?: "").split("\n").filter { it.isNotBlank() }
@@ -2261,6 +2565,7 @@ jobs:
                       Triple("Sesle Yazma (🎤)", "ses_aktif", true),
                       Triple("Mouse İmleci (Ö)", "mouse_aktif", true),
                       Triple("Düzenleme Paneli (Ç)", "edit_aktif", true),
+                      Triple("El Yazısı Paneli (Ğ)", "elyazisi_aktif", true),
                       Triple("Gizli Semboller", "gizli_sembol", true),
                       Triple("Gizli Etiket Görünümü", "gizli_etiket", true),
                       Triple("Uzun Basınca Rakam", "uzun_rakam", true),
@@ -2329,6 +2634,9 @@ jobs:
           import android.Manifest
           import android.app.Activity
           import android.content.Intent
+          import android.graphics.Canvas
+          import android.graphics.Paint
+          import android.graphics.Path
           import android.graphics.Typeface
           import android.os.Bundle
           import android.provider.Settings
@@ -2469,6 +2777,7 @@ jobs:
                   col.addView(label("Kısayollar ve Hareketler", 18f, true))
                   sw("'Ö' harfine uzun basınca Mouse imleci (🖱)", "mouse_aktif", true)
                   sw("'Ç' harfine uzun basınca Metin düzenleme paneli (✎)", "edit_aktif", true)
+                  sw("'Ğ' harfine uzun basınca El yazısı paneli (✍)", "elyazisi_aktif", true)
                   sw("Üst sıra harflere uzun basınca rakam (1-0)", "uzun_rakam", true)
                   sw("Üstte ayrı rakam satırı göster", "rakam_satiri", false)
                   sw("Orta/alt sıra harflere uzun basınca semboller (@,#,₺...)", "gizli_sembol", true)

@@ -23,8 +23,8 @@ jobs:
                   applicationId = "com.umit.kalinklavye"
                   minSdk = 24
                   targetSdk = 34
-                  versionCode = 12
-                  versionName = "3.0"
+                  versionCode = 13
+                  versionName = "3.1"
               }
               compileOptions {
                   sourceCompatibility = JavaVersion.VERSION_17
@@ -391,6 +391,7 @@ jobs:
 
               private var root: LinearLayout? = null
               private var symbols = false
+              private var numpad = false
               private var shiftMode = 0 // 0 kapalı, 1 tek harf, 2 caps lock
               private var lastShift = 0L
               private var panel = 0 // 0 tuşlar, 1 emoji, 2 pano, 3 hızlı ayarlar, 4 google, 5 düzenleme, 6 hazır metin, 7 AI paneli
@@ -612,7 +613,8 @@ jobs:
                   refreshCache()
                   typedBuf.setLength(0)
                   val cls = (info?.inputType ?: 0) and InputType.TYPE_MASK_CLASS
-                  symbols = cls == InputType.TYPE_CLASS_NUMBER || cls == InputType.TYPE_CLASS_PHONE
+                  numpad = cls == InputType.TYPE_CLASS_NUMBER || cls == InputType.TYPE_CLASS_PHONE
+                  symbols = false
                   panel = 0
                   if (listening || micContinuous) stopMicCompletely()
                   listening = false
@@ -848,6 +850,14 @@ jobs:
 
               // ---------- orantılı düzen ----------
               private fun layout(): List<List<K>> {
+                  if (numpad) {
+                      return listOf(
+                          listOf(K("1", "1", 1f), K("2", "2", 1f), K("3", "3", 1f), K("+", "+", 0.9f, true)),
+                          listOf(K("4", "4", 1f), K("5", "5", 1f), K("6", "6", 1f), K("-", "-", 0.9f, true)),
+                          listOf(K("7", "7", 1f), K("8", "8", 1f), K("9", "9", 1f), K("⌫", "DEL", 0.9f, true)),
+                          listOf(K("ABC", "NUM_OFF", 1f, true), K("0", "0", 1f), K(",", ",", 0.5f), K(".", ".", 0.5f), K("⏎", "ENTER", 0.9f, true))
+                      )
+                  }
                   val bottom = listOf(
                       K(if (symbols) "ABC" else "?123", "SYM", 1.55f, true, "#SET", "⚙"),
                       K(if (lang == 0) "Türkçe · 😊" else "English · 😊", "SPACE", 7.85f, false, "#EMOJI"),
@@ -1206,7 +1216,8 @@ jobs:
                           lastShift = now
                           needRebuild = true
                       }
-                      "SYM" -> { symbols = !symbols; needRebuild = true }
+                      "SYM" -> { symbols = !symbols; numpad = false; needRebuild = true }
+                      "NUM_OFF" -> { numpad = false; symbols = false; needRebuild = true }
                       "LANG" -> { prefs.edit().putInt("dil", 1 - lang).apply(); typedBuf.setLength(0); rebuild(); return }
                       "EMOJI" -> { panel = 1; rebuild(); return }
                       "MIC" -> { toggleMic(); return }
@@ -2342,7 +2353,7 @@ jobs:
                       return et
                   }
 
-                  col.addView(label("Kalın Klavye v3.0 (HyperOS Tam Uyumlu İkon)", 26f, true))
+                  col.addView(label("Kalın Klavye v3.1 (HyperOS Tam Uyumlu İkon)", 26f, true))
                   col.addView(label("Sıfır gecikmeli yazma ve hızlanan silme motoru, tuş büyüteç balonu, canlı internet tahmini ve yapay zeka desteği."))
 
                   button("1. Klavyeyi etkinleştir") { startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) }

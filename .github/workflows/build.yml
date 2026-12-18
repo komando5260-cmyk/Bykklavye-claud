@@ -2675,7 +2675,7 @@ jobs:
               val adlar: List<String> get() = liste.map { it.ad }
               val renk: List<IntArray> get() = liste.map { it.toIntArray() }
           }
-                    KLV_EOF
+          KLV_EOF
           mkdir -p app/src/main/res/drawable
           cat > app/src/main/res/drawable/ic_launcher_background.xml <<'KLV_EOF'
           <?xml version="1.0" encoding="utf-8"?>

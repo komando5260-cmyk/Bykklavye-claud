@@ -25,8 +25,8 @@ jobs:
                   applicationId = "com.umit.kalinklavye"
                   minSdk = 24
                   targetSdk = 34
-                  versionCode = (System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 18) + 100
-                  versionName = "3.6"
+                  versionCode = (System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 19) + 100
+                  versionName = "3.8"
               }
               compileOptions {
                   sourceCompatibility = JavaVersion.VERSION_17
@@ -1067,7 +1067,7 @@ jobs:
                       if (hChar != null && !hChar.startsWith("#")) {
                           showKeyPopup(box, hChar, t)
                       }
-                      if (isCharKey) {
+                      if (isCharKey && k.long == null) {
                           currentInputConnection?.deleteSurroundingText(1, 0)
                           if (typedBuf.isNotEmpty()) typedBuf.deleteCharAt(typedBuf.length - 1)
                       }
@@ -1106,7 +1106,7 @@ jobs:
                               if (isCharKey) {
                                   val curLabel = if (letter && shiftMode > 0) up(k.label) else k.label
                                   showKeyPopup(box, curLabel, t)
-                                  press(k.code)
+                                  if (k.long == null) press(k.code)
                               }
                               downX = e.rawX
                               lastMouseX = e.rawX
@@ -1154,8 +1154,13 @@ jobs:
                                   mouseMode = false
                                   feedback()
                                   KalinMouseService.instance?.clickAndHide()
-                              } else if ((k.code == "SPACE" && !moved && !longDone) || (!isCharKey && k.code != "SPACE" && k.long != null && !longDone)) {
+                              } else if ((k.code == "SPACE" && !moved && !longDone) || (k.code != "SPACE" && k.long != null && !longDone)) {
                                   press(k.code)
+                              } else if (longDone && letter && shiftMode == 1 && !(k.long ?: "#").startsWith("#")) {
+                                  // Büyük harfte uzun basılıp sembol yazıldıysa tek seferlik shift kapanır
+                                  shiftMode = 0
+                                  currentInputConnection?.let { autoShift(it) }
+                                  rebuild()
                               }
                           }
                           MotionEvent.ACTION_CANCEL -> {
@@ -1992,16 +1997,4 @@ jobs:
                   private val guidePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                       color = withAlpha(t[2], 45)
                       style = Paint.Style.STROKE
-                      strokeWidth = 1.5f * density
-                  }
-                  private val path = Path()
-
-                  init {
-                      background = GradientDrawable().apply {
-                          cornerRadius = dp(12).toFloat()
-                          setColor(darken(t[1], 0.12f))
-                          setStroke(dpF(1.2f), withAlpha(t[2], 65))
-                      }
-                  }
-
-                  override
+                      strokeWidth =

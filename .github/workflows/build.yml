@@ -23,8 +23,8 @@ jobs:
                   applicationId = "com.umit.kalinklavye"
                   minSdk = 24
                   targetSdk = 34
-                  versionCode = 14
-                  versionName = "3.2"
+                  versionCode = 15
+                  versionName = "3.3"
               }
               compileOptions {
                   sourceCompatibility = JavaVersion.VERSION_17
@@ -1317,12 +1317,70 @@ jobs:
                   return s.substring(i) == l.substring(i + 1)
               }
 
+              private fun dist2(a: String, b: String): Boolean {
+                  val la = a.length
+                  val lb = b.length
+                  if (abs(la - lb) > 2) return false
+                  val prev = IntArray(lb + 1) { it }
+                  val curr = IntArray(lb + 1)
+                  for (i in 1..la) {
+                      curr[0] = i
+                      var rowMin = curr[0]
+                      for (j in 1..lb) {
+                          val cost = if (a[i - 1] == b[j - 1]) 0 else 1
+                          val ins = curr[j - 1] + 1
+                          val del = prev[j] + 1
+                          val sub = prev[j - 1] + cost
+                          val m = minOf(ins, del, sub)
+                          curr[j] = m
+                          if (m < rowMin) rowMin = m
+                      }
+                      if (rowMin > 2) return false
+                      System.arraycopy(curr, 0, prev, 0, lb + 1)
+                  }
+                  return prev[lb] <= 2
+              }
+
               private fun correction(w: String, cap: Boolean): String? {
                   val dict = curDict()
                   val f = fold(w)
+                  // 1. Kullanıcının daha önce sık yazdığı (learned) kelimelerde Türkçe karakter/yazım eşleşmesi
+                  var bestLearned: String? = null
+                  var bestCnt = 1
+                  for ((lw, cnt) in learned) {
+                      if (cnt >= 2 && lw != w && fold(lw) == f && cnt > bestCnt) {
+                          bestLearned = lw
+                          bestCnt = cnt
+                      }
+                  }
+                  if (bestLearned != null) return bestLearned
+
+                  // 2. Sözlükte birebir ASCII-Türkçe (fold) eşleşmesi (ör: nasilsin -> nasılsın)
                   for (d in dict) if (d != w && fold(d) == f) return d
-                  if (cap || w.length < 3) return null
-                  for (d in dict) if (d.length >= 3 && d[0] == w[0] && dist1(w, d)) return d
+
+                  if (w.length < 3) return null
+
+                  // 3. Sözlükte 1 harf hatası / bitişik yer değiştirme (ilk harf farklı olsa bile)
+                  for (d in dict) {
+                      if (d.length >= 3 && dist1(w, d)) return d
+                  }
+                  // 4. ASCII fold ile 1 harf hatası (ör: tesekur -> teşekkür)
+                  for (d in dict) {
+                      if (d.length >= 3 && dist1(f, fold(d))) return d
+                  }
+                  // 5. Uzun kelimelerde (5+ harf) 2 harf hatası toleransı
+                  if (w.length >= 5) {
+                      for (d in dict) {
+                          if (d.length >= 5 && d[0] == w[0] && dist2(f, fold(d))) return d
+                      }
+                  }
+                  // 6. Canlı Google önerisi geldiyse ve çok yakınsa onu kullan
+                  for (ns in netSugResults) {
+                      val nLow = ns.lowercase(loc())
+                      if (nLow != w && (fold(nLow) == f || (w.length >= 4 && dist1(f, fold(nLow))))) {
+                          return ns
+                      }
+                  }
                   return null
               }
 
@@ -2355,7 +2413,7 @@ jobs:
                       return et
                   }
 
-                  col.addView(label("Kalın Klavye v3.2 (HyperOS Tam Uyumlu İkon)", 26f, true))
+                  col.addView(label("Kalın Klavye v3.3 (HyperOS Tam Uyumlu İkon)", 26f, true))
                   col.addView(label("Sıfır gecikmeli yazma ve hızlanan silme motoru, tuş büyüteç balonu, canlı internet tahmini ve yapay zeka desteği."))
 
                   button("1. Klavyeyi etkinleştir") { startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) }
@@ -2470,7 +2528,27 @@ jobs:
                   "ocak şubat mart nisan mayıs haziran temmuz ağustos eylül ekim kasım aralık sıfır iki üç dört beş altı yedi sekiz " +
                   "dokuz on yirmi otuz kırk elli yüz bin hayırlı olsun kolay zor önemli geçmiş inşallah maşallah rahatsız tebrikler " +
                   "iyiyim kötüyüm yorgunum geldin gidiyoruz neredesin zaman tamamdır peki müsait uygun toplantı vardiya izin rapor " +
-                  "maaş bordro çalışma mesai nöbet seviyorum sevdim seveceğim sevgi sevgili").split(" ").filter { it.isNotBlank() }.distinct()
+                  "maaş bordro çalışma mesai nöbet seviyorum sevdim seveceğim sevgi sevgili " +
+                  "şöyle böyle öyle niçin kaçta nereyi burası şurası orası burada şurada orada gelince gidince yapınca " +
+                  "ediyorum ediyoruz etmiş ettim edecek ederim edeyim olabilirmiş olmuyor olmadı olacakmış olsunlar " +
+                  "istiyorsun istiyoruz istemiyorum istemem yapıyorsun yapıyoruz yapmadım yapmıyorum gidiyorsun gidiyoruz " +
+                  "geliyorsun geliyoruz gelmedi gelmeyecek biliyorsun biliyoruz bilmedi bilmiyor anlıyorsun anladınız " +
+                  "söyledim söyledin söyleyeceğim konuşuyorum konuştuk arayabilirsin aradım aramadım yazdın yazmadım " +
+                  "gönder göndereceğim göndermiş baktım bakmadım görürüz gördüm görmedim aldım almadım verdim vermedim " +
+                  "beklemiyorum bekledim çalışıyorum çalıştım başlamadı bitmedi bitirdim hazırla hazırlanıyor " +
+                  "hayırlı uğurlu bereketli sıhhatler afiyet afiyetler olsun müsaitim müsait değilim geç kaldım " +
+                  "yakında birazdan az önce az sonra demin öğlen öğleden akşamüstü geceleyin sabahleyin haftaya " +
+                  "cumaya yarına dünkü bugünkü yarınki önceki sonraki bütün herkes kimse hiçbir birkaç biraz " +
+                  "fazla eksik yeterli yetersiz mükemmel harika süper şahane acil önemli gereksiz normal " +
+                  "fatura ödeme banka havale hesap iban tutar indirim kampanya sipariş kargo teslimat ürün " +
+                  "ariza arıza bakım onarım montaj kurulum kontrol denetim test ayar sistem program uygulama " +
+                  "ekran klavye şifre güncelleme sürüm dosya belge resim fotoğraf video müzik ses bağlantı " +
+                  "internet wifi şebeke çekmiyor açılmıyor kapanıyor yavaş hızlı bozuk çalışıyor çalışmıyor " +
+                  "evde işte yolda dışarıda içeride yukarıda aşağıda arabada otobüste metroda durakta " +
+                  "çocuklar eşim annem babam kardeşim arkadaşım abi abla dayı amca teyze hala dede nine " +
+                  "hoşça kal görüşmek üzere kendine iyi bak selamlar saygılar teşekkürler ediyorum " +
+                  "merak etme sorun değil sıkıntı yok önemli değil kusura bakma geç oldu uyudum uyanmadım " +
+                  "acaba neden nasıl neredeydin kimle kiminle beraber birlikte yalnız tek başıma").split(" ").filter { it.isNotBlank() }.distinct()
 
               val en: List<String> = ("the be to of and a in that have i it for not on with he as you do at this but his by from they we " +
                   "say her she or an will my one all would there their what so up out if about who get which go me when make can " +

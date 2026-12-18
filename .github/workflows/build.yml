@@ -186,4 +186,517 @@ jobs:
                   }
               }
 
-              fun moveBy(dx: Float, dy: Float)
+              fun moveBy(dx: Float, dy: Float) {
+                  handler.post {
+                      if (cursorView == null) startCursor()
+                      curX = (curX + dx).coerceIn(4f, (screenW - 4).toFloat())
+                      curY = (curY + dy).coerceIn(4f, (screenH - 4).toFloat())
+                      isTextMode = checkEditableAt(curX.toInt(), curY.toInt())
+                      updatePosition()
+                  }
+              }
+
+              private fun updatePosition() {
+                  val cv = cursorView ?: return
+                  val params = lp ?: return
+                  val off = dp(22f)
+                  params.x = (curX - off).toInt()
+                  params.y = (curY - off).toInt()
+                  cv.textCursor = isTextMode
+                  cv.invalidate()
+                  try {
+                      wm?.updateViewLayout(cv, params)
+                  } catch (_: Exception) {
+                  }
+              }
+
+              fun clickAndHide() {
+                  handler.post {
+                      val x = curX
+                      val y = curY
+                      hideCursor()
+                      handler.postDelayed({
+                          performTap(x, y)
+                      }, 40)
+                  }
+              }
+
+              fun hideCursor() {
+                  handler.post {
+                      val cv = cursorView
+                      if (cv != null) {
+                          try {
+                              wm?.removeView(cv)
+                          } catch (_: Exception) {
+                          }
+                      }
+                      cursorView = null
+                      lp = null
+                  }
+              }
+
+              private fun performTap(x: Float, y: Float) {
+                  val path = Path()
+                  path.moveTo(x, y)
+                  val stroke = GestureDescription.StrokeDescription(path, 0, 35)
+                  val gesture = GestureDescription.Builder().addStroke(stroke).build()
+                  dispatchGesture(gesture, null, null)
+              }
+
+              private fun checkEditableAt(x: Int, y: Int): Boolean {
+                  try {
+                      val root = rootInActiveWindow ?: return false
+                      val rect = Rect()
+                      fun hit(node: AccessibilityNodeInfo?): Boolean {
+                          if (node == null) return false
+                          node.getBoundsInScreen(rect)
+                          if (!rect.contains(x, y)) return false
+                          for (i in 0 until node.childCount) {
+                              if (hit(node.getChild(i))) return true
+                          }
+                          return node.isEditable ||
+                              (node.className?.toString()?.contains("EditText", ignoreCase = true) == true)
+                      }
+                      return hit(root)
+                  } catch (_: Exception) {
+                      return false
+                  }
+              }
+
+              private inner class CursorView(ctx: Context) : View(ctx) {
+                  var textCursor = false
+                  private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                      color = 0xFFFFFFFF.toInt()
+                      style = Paint.Style.FILL
+                  }
+                  private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                      color = 0xFF111111.toInt()
+                      style = Paint.Style.STROKE
+                      strokeWidth = 3.5f * resources.displayMetrics.density
+                      strokeCap = Paint.Cap.ROUND
+                      strokeJoin = Paint.Join.ROUND
+                  }
+                  private val accentPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                      color = 0xFF2563EB.toInt()
+                      style = Paint.Style.STROKE
+                      strokeWidth = 2.5f * resources.displayMetrics.density
+                      strokeCap = Paint.Cap.ROUND
+                  }
+
+                  override fun onDraw(canvas: Canvas) {
+                      super.onDraw(canvas)
+                      val cx = width / 2f
+                      val cy = height / 2f
+                      val d = resources.displayMetrics.density
+                      if (textCursor) {
+                          val halfH = 14f * d
+                          val capW = 4.5f * d
+                          strokePaint.color = 0xFFFFFFFF.toInt()
+                          strokePaint.strokeWidth = 5f * d
+                          canvas.drawLine(cx, cy - halfH, cx, cy + halfH, strokePaint)
+                          canvas.drawLine(cx - capW, cy - halfH, cx + capW, cy - halfH, strokePaint)
+                          canvas.drawLine(cx - capW, cy + halfH, cx + capW, cy + halfH, strokePaint)
+                          accentPaint.color = 0xFF1D4ED8.toInt()
+                          accentPaint.strokeWidth = 2.4f * d
+                          canvas.drawLine(cx, cy - halfH, cx, cy + halfH, accentPaint)
+                          accentPaint.color = 0xFF1D4ED8.toInt()
+                          canvas.drawLine(cx - capW, cy - halfH, cx + capW, cy - halfH, accentPaint)
+                          canvas.drawLine(cx - capW, cy + halfH, cx + capW, cy + halfH, accentPaint)
+                      } else {
+                          val p = Path()
+                          p.moveTo(cx, cy)
+                          p.lineTo(cx, cy + 20f * d)
+                          p.lineTo(cx + 5.5f * d, cy + 15.5f * d)
+                          p.lineTo(cx + 9.5f * d, cy + 23f * d)
+                          p.lineTo(cx + 12.5f * d, cy + 21.5f * d)
+                          p.lineTo(cx + 8.5f * d, cy + 14f * d)
+                          p.lineTo(cx + 15f * d, cy + 14f * d)
+                          p.close()
+                          strokePaint.color = 0xFF111111.toInt()
+                          strokePaint.strokeWidth = 3f * d
+                          canvas.drawPath(p, fillPaint)
+                          canvas.drawPath(p, strokePaint)
+                      }
+                  }
+              }
+          }
+          KLV_EOF
+          cat > app/src/main/java/com/umit/kalinklavye/MainActivity.kt <<'KLV_EOF'
+          package com.umit.kalinklavye
+
+          import android.Manifest
+          import android.app.Activity
+          import android.content.Intent
+          import android.graphics.Typeface
+          import android.os.Bundle
+          import android.provider.Settings
+          import android.text.Editable
+          import android.text.TextWatcher
+          import android.view.inputmethod.InputMethodManager
+          import android.widget.Button
+          import android.widget.EditText
+          import android.widget.LinearLayout
+          import android.widget.ScrollView
+          import android.widget.SeekBar
+          import android.widget.Switch
+          import android.widget.TextView
+          import android.widget.Toast
+
+          class MainActivity : Activity() {
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+                  val p = getSharedPreferences("ayar", MODE_PRIVATE)
+                  val d = resources.displayMetrics.density
+                  fun dp(x: Int) = (x * d).toInt()
+
+                  val col = LinearLayout(this)
+                  col.orientation = LinearLayout.VERTICAL
+                  col.setPadding(dp(20), dp(24), dp(20), dp(24))
+
+                  fun label(s: String, sz: Float = 16f, bold: Boolean = false): TextView {
+                      val t = TextView(this)
+                      t.text = s
+                      t.textSize = sz
+                      if (bold) t.typeface = Typeface.DEFAULT_BOLD
+                      t.setPadding(0, dp(14), 0, dp(4))
+                      return t
+                  }
+
+                  fun button(s: String, onClick: () -> Unit): Button {
+                      val b = Button(this)
+                      b.text = s
+                      b.setOnClickListener { onClick() }
+                      col.addView(b)
+                      return b
+                  }
+
+                  fun sw(text: String, key: String, def: Boolean) {
+                      val s = Switch(this)
+                      s.text = text
+                      s.textSize = 16f
+                      s.isChecked = p.getBoolean(key, def)
+                      s.setPadding(0, dp(10), 0, dp(10))
+                      s.setOnCheckedChangeListener { _, c -> p.edit().putBoolean(key, c).apply() }
+                      col.addView(s)
+                  }
+
+                  fun seek(title: String, key: String, min: Int, max: Int, def: Int) {
+                      val tv = label(title + ": " + p.getInt(key, def))
+                      val sb = SeekBar(this)
+                      sb.max = max - min
+                      sb.progress = p.getInt(key, def) - min
+                      sb.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                          override fun onProgressChanged(s: SeekBar?, v: Int, u: Boolean) {
+                              p.edit().putInt(key, v + min).apply()
+                              tv.text = title + ": " + (v + min)
+                          }
+                          override fun onStartTrackingTouch(s: SeekBar?) {}
+                          override fun onStopTrackingTouch(s: SeekBar?) {}
+                      })
+                      col.addView(tv)
+                      col.addView(sb)
+                  }
+
+                  fun inputBox(hintText: String, key: String, lines: Int = 1): EditText {
+                      val et = EditText(this)
+                      et.hint = hintText
+                      et.setText(p.getString(key, ""))
+                      et.minLines = lines
+                      et.addTextChangedListener(object : TextWatcher {
+                          override fun afterTextChanged(s: Editable?) { p.edit().putString(key, s.toString()).apply() }
+                          override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                          override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                      })
+                      col.addView(et)
+                      return et
+                  }
+
+                  col.addView(label("Kalın Klavye v3.8", 26f, true))
+                  col.addView(label("Sıfır gecikmeli yazma ve hızlanan silme motoru, tuş büyüteç balonu, canlı internet tahmini ve yapay zeka desteği."))
+
+                  button("1. Klavyeyi etkinleştir") { startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) }
+                  button("2. Klavyeyi seç") {
+                      (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).showInputMethodPicker()
+                  }
+                  button("3. Sesle yazma için mikrofon izni ver") {
+                      requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
+                  }
+                  button("4. Mouse imleci için Erişilebilirlik izni ver") {
+                      startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                  }
+
+                  col.addView(label("Tema ve renk", 18f, true))
+                  for (i in Temalar.adlar.indices) {
+                      val b = Button(this)
+                      b.text = Temalar.adlar[i]
+                      b.setBackgroundColor(Temalar.renk[i][1])
+                      b.setTextColor(Temalar.renk[i][2])
+                      b.setOnClickListener {
+                          p.edit().putInt("tema", i).apply()
+                          Toast.makeText(this, "Tema: " + Temalar.adlar[i], Toast.LENGTH_SHORT).show()
+                      }
+                      col.addView(b)
+                  }
+
+                  col.addView(label("Görünüm ve Tuş Tepkisi", 18f, true))
+                  sw("Tuşa basınca yukarı çıkan büyüteç balonu", "tus_balonu", true)
+                  sw("3D dışa çıkık kabartmalı tuşlar", "uc_boyut", true)
+                  sw("Kalın ve büyük yazı", "kalin", true)
+                  sw("Tuş köşelerindeki gizli etiketleri göster", "gizli_etiket", true)
+                  seek("Tuş yüksekliği", "yuk", 40, 80, 58)
+                  seek("Tuş köşe yuvarlaklığı", "kose", 0, 20, 9)
+
+                  val tekEl = listOf("Kapalı", "Sol el", "Sağ el")
+                  val bt = button("Tek el modu: " + tekEl[p.getInt("tek_el", 0)]) {}
+                  bt.setOnClickListener {
+                      val n = (p.getInt("tek_el", 0) + 1) % 3
+                      p.edit().putInt("tek_el", n).apply()
+                      bt.text = "Tek el modu: " + tekEl[n]
+                  }
+
+                  col.addView(label("Tahmin ve Yapay Zeka Özellikleri", 18f, true))
+                  sw("Kelime öneri çubuğu", "oneri_bar", true)
+                  sw("Canlı internetten kelime tahmini (Google)", "net_tahmin", true)
+                  sw("Tüm uygulamalarda tahmin (Gemini dahil)", "her_yerde_tahmin", true)
+                  sw("Otomatik yazı düzeltme", "oto_duzelt", true)
+                  sw("Sonraki kelime tahmini (yapay öğrenme)", "sonraki", true)
+                  sw("Yapay zeka cümle tamamlama tuşu (✨)", "ai_aktif", true)
+                  sw("Google arama ve çeviri tuşu (G)", "google_ok", true)
+                  sw("Sesle yazma mikrofon tuşu (🎤)", "ses_aktif", true)
+
+                  col.addView(label("Kısayollar ve Hareketler", 18f, true))
+                  sw("'Ö' harfine uzun basınca Mouse imleci (🖱)", "mouse_aktif", true)
+                  sw("'Ç' harfine uzun basınca Metin düzenleme paneli (✎)", "edit_aktif", true)
+                  sw("'Ğ' harfine uzun basınca El yazısı paneli (✍)", "elyazisi_aktif", true)
+                  sw("Üst sıra harflere uzun basınca rakam (1-0)", "uzun_rakam", true)
+                  sw("Üstte ayrı rakam satırı göster", "rakam_satiri", false)
+                  sw("Orta/alt sıra harflere uzun basınca semboller (@,#,₺...)", "gizli_sembol", true)
+                  sw("Boşluk tuşunda parmak kaydırınca imleci taşı", "kaydir_imlec", true)
+                  sw("Cümle başında otomatik büyük harf", "oto_buyuk", true)
+                  sw("Çift boşluk nokta koysun", "cift_bosluk", true)
+                  sw("Emoji paneli (boşluk uzun basma)", "emoji_aktif", true)
+                  sw("Pano geçmişi (Enter uzun basma)", "pano_aktif", true)
+
+                  col.addView(label("Ses ve Titreşim", 18f, true))
+                  sw("Tuş titreşimi", "titresim", true)
+                  seek("Titreşim şiddeti (ms)", "tit_ms", 5, 50, 14)
+                  sw("Tuş tıklama sesi", "ses", false)
+                  sw("Sesle yazarken çıkan uyarı sesi", "mic_ses", false)
+
+                  col.addView(label("Yapay Zeka (AI) Ayarları (İsteğe Bağlı)", 18f, true))
+                  col.addView(label("Boş bırakırsan ✨ tuşu ücretsiz Google canlı cümle tamamlamayı kullanır. Ücretsiz bir Gemini API anahtarı (AIza...) girersen cümle devamı, yazım düzeltme ve akıllı yanıt üretimi açılır.", 14f))
+                  inputBox("API Anahtarı (örn. AIza... veya Groq/Worker anahtarı)", "ai_key", 1)
+                  inputBox("Özel Sunucu URL (Boş bırak = Google Gemini Flash)", "ai_url", 1)
+                  inputBox("Model adı (Özel URL için, varsayılan: llama-3.3-70b-versatile)", "ai_model", 1)
+
+                  col.addView(label("Hazır metinler", 18f, true))
+                  col.addView(label("Her satır bir metin (adres, IBAN, selam...).", 14f))
+                  val hz = inputBox("Hazır metinlerini buraya yaz...", "hazir", 4)
+                  hz.gravity = android.view.Gravity.TOP
+
+                  col.addView(label("Deneme alanı", 18f, true))
+                  val et = EditText(this)
+                  et.hint = "Buraya yazarak tüm özellikleri test et"
+                  col.addView(et)
+
+                  val sv = ScrollView(this)
+                  sv.addView(col)
+                  setContentView(sv)
+              }
+          }
+          KLV_EOF
+          cat > app/src/main/java/com/umit/kalinklavye/Sozluk.kt <<'KLV_EOF'
+          package com.umit.kalinklavye
+
+          object Sozluk {
+              val tr: List<String> = ("ve bir bu da de için ile çok ama ben sen o biz siz onlar var yok evet hayır tamam merhaba selam " +
+                  "nasılsın nasıl iyi güzel teşekkür teşekkürler sağol lütfen özür rica ederim günaydın akşamlar geceler hoş geldin " +
+                  "görüşürüz hadi haydi şimdi sonra daha en bugün yarın dün akşam sabah gece gün hafta ay yıl saat zaman şey ne neden " +
+                  "niye nerede nereye nereden kim kime kimin hangi kaç mı mi mu mü gibi kadar önce çünkü ancak fakat veya ya eğer ise " +
+                  "bile her hiç bütün bazı birkaç tüm başka diğer yeni eski büyük küçük uzun kısa kötü doğru yanlış hızlı yavaş sıcak " +
+                  "soğuk açık kapalı iş ev okul araba yol para fiyat işçi usta elektrik elektronik kablo sigorta akım gerilim motor " +
+                  "pano makine su yemek çay kahve ekmek telefon mesaj arama numara adres isim adım soyadı arkadaş abi abla kardeş anne " +
+                  "baba aile çocuk bebek eş yardım lazım gerek istiyorum istiyor istedim yapıyorum yapıyor yaptım yapacağım gidiyorum " +
+                  "geliyorum geldim gittim gidelim gelelim bakalım bakıyorum biliyorum bilmiyorum anlıyorum anladım anlamadım " +
+                  "düşünüyorum olur olmaz olabilir olacak oldu olmuş değil değilim değiliz değilsin musun misin müsün müsünüz " +
+                  "görüyorum duyuyorum söylüyorum söyledi dedi diyor demek konuşalım konuşuruz arayacağım ararım yazıyorum yazdım " +
+                  "yazarım gönderdim gönderiyorum aldım alıyorum verdim veriyorum bekliyorum bekle gel git dur bak gör bil al ver yap " +
+                  "söyle yaz oku çalış başla bitir bitti başladı tabii tabi belki mutlaka kesinlikle aslında zaten gerçekten sadece " +
+                  "hemen artık yine tekrar hâlâ henüz galiba herhalde acaba pazartesi salı çarşamba perşembe cuma cumartesi pazar " +
+                  "ocak şubat mart nisan mayıs haziran temmuz ağustos eylül ekim kasım aralık sıfır iki üç dört beş altı yedi sekiz " +
+                  "dokuz on yirmi otuz kırk elli yüz bin hayırlı olsun kolay zor önemli geçmiş inşallah maşallah rahatsız tebrikler " +
+                  "iyiyim kötüyüm yorgunum geldin gidiyoruz neredesin zaman tamamdır peki müsait uygun toplantı vardiya izin rapor " +
+                  "maaş bordro çalışma mesai nöbet seviyorum sevdim seveceğim sevgi sevgili").split(" ").filter { it.isNotBlank() }.distinct()
+
+              val en: List<String> = ("the be to of and a in that have i it for not on with he as you do at this but his by from they we " +
+                  "say her she or an will my one all would there their what so up out if about who get which go me when make can " +
+                  "like time no just him know take people into year your good some could them see other than then now look only " +
+                  "come its over think also back after use two how our work first well way even new want because any these give " +
+                  "day most us is are was were has had been am does did said very much more here thank thanks please hello hi hey " +
+                  "yes ok okay sorry welcome morning evening night tomorrow today yesterday where why call message phone number").split(" ").filter { it.isNotBlank() }.distinct()
+
+              val trSet: HashSet<String> = tr.toHashSet()
+              val enSet: HashSet<String> = en.toHashSet()
+          }
+          KLV_EOF
+          cat > app/src/main/java/com/umit/kalinklavye/Temalar.kt <<'KLV_EOF'
+          package com.umit.kalinklavye
+
+          class TemaBilgi(
+              val ad: String,
+              val kategori: String,
+              val bgStart: Int,
+              val bgEnd: Int,
+              val tus: Int,
+              val yazi: Int,
+              val ozelTus: Int,
+              val vurgu: Int
+          ) {
+              fun toIntArray(): IntArray = intArrayOf(bgStart, tus, yazi, ozelTus, vurgu, bgEnd)
+          }
+
+          object Temalar {
+              val kategoriler = listOf("Tümü", "Size Özel", "Minimal & Koyu", "Neon & Siber", "Doğa & Deniz", "Uzay & Gece", "Spor", "Kış & Yılbaşı", "Pastel")
+
+              val liste: List<TemaBilgi> = listOf(
+                  TemaBilgi("Koyu Klasik", "Size Özel", 0xFF1B1B1F.toInt(), 0xFF121216.toInt(), 0xFF3A3A42.toInt(), 0xFFFFFFFF.toInt(), 0xFF55555F.toInt(), 0xFF3B82F6.toInt()),
+                  TemaBilgi("AMOLED Siyah", "Size Özel", 0xFF000000.toInt(), 0xFF000000.toInt(), 0xFF1A1A1A.toInt(), 0xFFFFFFFF.toInt(), 0xFF2E2E2E.toInt(), 0xFF22C55E.toInt()),
+                  TemaBilgi("Açık Minimal", "Size Özel", 0xFFD8DADF.toInt(), 0xFFC5C9D0.toInt(), 0xFFFFFFFF.toInt(), 0xFF000000.toInt(), 0xFFB8BCC4.toInt(), 0xFF2563EB.toInt()),
+                  TemaBilgi("Yüksek Kontrast", "Size Özel", 0xFF000000.toInt(), 0xFF000000.toInt(), 0xFF0A0A0A.toInt(), 0xFFFFFF00.toInt(), 0xFF1F1F1F.toInt(), 0xFFFFD600.toInt()),
+                  TemaBilgi("Otomatik", "Size Özel", 0xFF3A3A42.toInt(), 0xFF25252A.toInt(), 0xFF6B7280.toInt(), 0xFFFFFFFF.toInt(), 0xFF4B5563.toInt(), 0xFF3B82F6.toInt())
+              )
+
+              val adlar: List<String> get() = liste.map { it.ad }
+              val renk: List<IntArray> get() = liste.map { it.toIntArray() }
+          }
+          KLV_EOF
+          mkdir -p app/src/main/res/drawable
+          cat > app/src/main/res/drawable/ic_launcher_background.xml <<'KLV_EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <shape xmlns:android="http://schemas.android.com/apk/res/android"
+              android:shape="rectangle">
+              <gradient
+                  android:angle="315"
+                  android:startColor="#0F172A"
+                  android:centerColor="#1E293B"
+                  android:endColor="#090D16"
+                  android:type="linear" />
+          </shape>
+          KLV_EOF
+          cat > app/src/main/res/drawable/ic_launcher_foreground.xml <<'KLV_EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="108dp"
+              android:height="108dp"
+              android:viewportWidth="108"
+              android:viewportHeight="108">
+              <path
+                  android:fillColor="#FF1E293B"
+                  android:pathData="M31,24 L77,24 Q83,24 83,30 L83,71 Q83,77 77,77 L31,77 Q25,77 25,71 L25,30 Q25,24 31,24 Z" />
+              <path
+                  android:fillColor="#FFFBBF24"
+                  android:pathData="M39,34 L47.5,34 L47.5,47 L60.5,34 L71,34 L56,48.5 L72,65 L61,65 L47.5,51 L47.5,65 L39,65 Z" />
+          </vector>
+          KLV_EOF
+          mkdir -p app/src/main/res/mipmap-anydpi-v26
+          cat > app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml <<'KLV_EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+              <background android:drawable="@drawable/ic_launcher_background" />
+              <foreground android:drawable="@drawable/ic_launcher_foreground" />
+          </adaptive-icon>
+          KLV_EOF
+          cat > app/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml <<'KLV_EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+              <background android:drawable="@drawable/ic_launcher_background" />
+              <foreground android:drawable="@drawable/ic_launcher_foreground" />
+          </adaptive-icon>
+          KLV_EOF
+          python3 - <<'PY_EOF'
+          import os, zlib, struct
+
+          def make_png(path, size=192):
+              os.makedirs(os.path.dirname(path), exist_ok=True)
+              w = h = size
+              rows = []
+              for y in range(h):
+                  row = bytearray([0])
+                  for x in range(w):
+                      nx, ny = x / w, y / h
+                      r, g, b, a = 15, 23, 42, 255
+                      if 0.18 <= nx <= 0.82 and 0.18 <= ny <= 0.84:
+                          r, g, b = 30, 41, 59
+                      if 0.34 <= nx <= 0.43 and 0.30 <= ny <= 0.68:
+                          r, g, b = 251, 191, 36
+                      row.extend((r, g, b, a))
+                  rows.append(bytes(row))
+              raw = b"".join(rows)
+              def chunk(tag, data):
+                  return struct.pack("!I", len(data)) + tag + data + struct.pack("!I", zlib.crc32(tag + data) & 0xffffffff)
+              ihdr = struct.pack("!IIBBBBB", w, h, 8, 6, 0, 0, 0)
+              png = bytes([137, 80, 78, 71, 13, 10, 26, 10]) + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b"")
+              with open(path, "wb") as f:
+                  f.write(png)
+
+          for d, sz in [("mipmap-mdpi", 48), ("mipmap-hdpi", 72), ("mipmap-xhdpi", 96), ("mipmap-xxhdpi", 144), ("mipmap-xxxhdpi", 192)]:
+              make_png(f"app/src/main/res/{d}/ic_launcher.png", sz)
+              make_png(f"app/src/main/res/{d}/ic_launcher_round.png", sz)
+          PY_EOF
+          mkdir -p app/src/main/res/xml
+          cat > app/src/main/res/xml/method.xml <<'KLV_EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <input-method xmlns:android="http://schemas.android.com/apk/res/android"
+              android:settingsActivity="com.umit.kalinklavye.MainActivity" />
+          KLV_EOF
+          cat > app/src/main/res/xml/accessibility_service.xml <<'KLV_EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+              android:accessibilityEventTypes="typeAllMask"
+              android:accessibilityFeedbackType="feedbackGeneric"
+              android:accessibilityFlags="flagDefault|flagRetrieveInteractiveWindows"
+              android:canPerformGestures="true"
+              android:canRetrieveWindowContent="true"
+              android:notificationTimeout="100" />
+          KLV_EOF
+          cat > build.gradle.kts <<'KLV_EOF'
+          plugins {
+              id("com.android.application") version "8.5.2" apply false
+              id("org.jetbrains.kotlin.android") version "1.9.24" apply false
+          }
+          KLV_EOF
+          cat > gradle.properties <<'KLV_EOF'
+          org.gradle.jvmargs=-Xmx2g
+          kotlin.code.style=official
+          KLV_EOF
+          cat > settings.gradle.kts <<'KLV_EOF'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          rootProject.name = "KalinKlavye"
+          include(":app")
+          KLV_EOF
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Sabit imza dosyasini yukle
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "GitHub Secrets icindeki sabit imza kullaniliyor."
+            echo "$KEYSTORE_BASE64" | base64 -d > app/kalin-sabit.keystore
+          elif [ -f app/kalin-sabit.keystore ]; then
+            echo "Depodaki mevcut sabit imza dosyasi kullaniliyor."
+          else
+            echo "Yeni sabit imza dosyasi olusturuluyor (kalici guncelleme icin KEYSTORE_BASE64 secret ekleyin)."
+            keytool -genkeypair -v -keystore app/kalin-sabit.keystore -alias kalin -keyalg RSA -keysize 2048 -validity 10000 -storepass kalinklavye2026 -keypass kalinklavye2026 -dname "CN=Umit Yilmaz, OU=KalinKlavye, O=Umit, L=Istanbul, S=Istanbul, C=TR" -startdate "2026/01/01 00:00:00"
+          fi
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.7
+      - run: gradle assembleDebug --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: KalinKlavye-APK
+          path: app/build/outputs/apk/debug/*.apk

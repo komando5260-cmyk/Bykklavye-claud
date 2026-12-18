@@ -186,4 +186,4 @@ jobs:
                   }
               }
 
-              fun move
+              fun moveBy(dx: Float, dy: Float)

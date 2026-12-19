@@ -1,108 +1,45 @@
-package com.example.ozelklavye
+name: Build Android APK
 
-import android.inputmethodservice.InputMethodService
-import android.os.Build
-import android.os.VibrationEffect
-import android.os.Vibrator
-import android.view.HapticFeedbackConstants
-import android.view.View
-import android.widget.Button
-import android.widget.LinearLayout
+on:
+  push:
+    branches: [ "main", "master" ]
+  workflow_dispatch:
 
-class MyKeyboardService : InputMethodService() {
+permissions:
+  contents: read
 
-    private var isShiftActive = false
-    private lateinit var rootView: View
+jobs:
+  build:
+    runs-on: ubuntu-latest
 
-    // Türkçe Q düzeni satırları
-    private val row1 = listOf("q", "w", "e", "r", "t", "y", "u", "ı", "o", "p", "ğ", "ü")
-    private val row2 = listOf("a", "s", "d", "f", "g", "h", "j", "k", "l", "ş", "i")
-    private val row3 = listOf("z", "x", "c", "v", "b", "n", "m", "ö", "ç")
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
-    override fun onCreateInputView(): View {
-        rootView = layoutInflater.inflate(R.layout.keyboard_layout, null)
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+          cache: 'gradle'
 
-        setupRow(rootView.findViewById(R.id.row1), row1)
-        setupRow(rootView.findViewById(R.id.row2), row2)
-        setupRow(rootView.findViewById(R.id.row3), row3)
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
 
-        // Shift (Büyük/Küçük harf) tuşu
-        val btnShift = rootView.findViewById<Button>(R.id.btnShift)
-        btnShift.setOnClickListener {
-            vibrate(it)
-            isShiftActive = !isShiftActive
-            btnShift.alpha = if (isShiftActive) 1.0f else 0.6f
-            refreshKeyLabels()
-        }
+      - name: Make gradlew executable
+        run: chmod +x ./gradlew || true
 
-        // Silme (Backspace) tuşu
-        val btnDelete = rootView.findViewById<Button>(R.id.btnDelete)
-        btnDelete.setOnClickListener {
-            vibrate(it)
-            currentInputConnection?.deleteSurroundingText(1, 0)
-        }
+      - name: Build Debug APK
+        run: |
+          if [ -f "./gradlew" ]; then
+            ./gradlew assembleDebug --no-daemon
+          else
+            gradle assembleDebug --no-daemon
+          fi
 
-        // Boşluk (Space) tuşu
-        val btnSpace = rootView.findViewById<Button>(R.id.btnSpace)
-        btnSpace.setOnClickListener {
-            vibrate(it)
-            currentInputConnection?.commitText(" ", 1)
-        }
-
-        // Enter tuşu
-        val btnEnter = rootView.findViewById<Button>(R.id.btnEnter)
-        btnEnter.setOnClickListener {
-            vibrate(it)
-            currentInputConnection?.commitText("\n", 1)
-        }
-
-        return rootView
-    }
-
-    private fun setupRow(container: LinearLayout, keys: List<String>) {
-        container.removeAllViews()
-        val params = LinearLayout.LayoutParams(
-            0,
-            LinearLayout.LayoutParams.MATCH_PARENT,
-            1.0f
-        ).apply {
-            setMargins(4, 6, 4, 6) // Tuşlar arası nefes payı
-        }
-
-        for (key in keys) {
-            val button = Button(this).apply {
-                layoutParams = params
-                text = if (isShiftActive) key.uppercase() else key
-                isAllCaps = false
-                textSize = 18f
-                setPadding(0, 0, 0, 0)
-                setBackgroundResource(R.drawable.key_bg)
-                setTextColor(0xFFFFFFFF.toInt())
-                setOnClickListener {
-                    vibrate(it)
-                    val charToCommit = if (isShiftActive) key.uppercase() else key
-                    currentInputConnection?.commitText(charToCommit, 1)
-                    if (isShiftActive) {
-                        isShiftActive = false
-                        refreshKeyLabels()
-                    }
-                }
-            }
-            container.addView(button)
-        }
-    }
-
-    private fun refreshKeyLabels() {
-        setupRow(rootView.findViewById(R.id.row1), row1)
-        setupRow(rootView.findViewById(R.id.row2), row2)
-        setupRow(rootView.findViewById(R.id.row3), row3)
-    }
-
-    private fun vibrate(view: View) {
-        view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-        val vibrator = getSystemService(VIBRATOR_SERVICE) as? Vibrator
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            vibrator?.vibrate(VibrationEffect.createOneShot(18, VibrationEffect.DEFAULT_AMPLITUDE))
-        }
-    }
-}
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-debug-apk
+          path: "**/build/outputs/apk/debug/*.apk"
+          if-no-files-found: error

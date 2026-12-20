@@ -16,12 +16,14 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: List repo files (Kontrol)
+        run: ls -la
+
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
           java-version: '17'
           distribution: 'temurin'
-          cache: 'gradle'
 
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
@@ -31,7 +33,6 @@ jobs:
           python3 - << 'EOF'
           import os, glob, re
 
-          # 1. Klasik, belirgin mikrofon ikonu (ic_mic_classic.xml)
           os.makedirs("app/src/main/res/drawable", exist_ok=True)
           mic_svg = '''<?xml version="1.0" encoding="utf-8"?>
           <vector xmlns:android="http://schemas.android.com/apk/res/android"
@@ -50,13 +51,11 @@ jobs:
           with open("app/src/main/res/drawable/ic_mic_classic.xml", "w", encoding="utf-8") as f:
               f.write(mic_svg)
 
-          # 2. Sesli yazma (RecognizerIntent) bekleme surelerini uzat (5 sn dusunme, 3.5 sn sessizlik)
           for path in glob.glob("app/src/**/*.kt", recursive=True) + glob.glob("app/src/**/*.java", recursive=True):
               with open(path, "r", encoding="utf-8", errors="ignore") as f:
                   content = f.read()
               orig = content
 
-              # Mevcut timeout degerleri varsa yukselt
               content = re.sub(
                   r'(EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS[^,\n]*,\s*)\d+L?',
                   r'\g<1>15000',
@@ -73,7 +72,6 @@ jobs:
                   content
               )
 
-              # RecognizerIntent kullanilip bu parametreler yoksa otomatik ekle (Kotlin)
               if "EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS" not in content and "ACTION_RECOGNIZE_SPEECH" in content:
                   if path.endswith(".kt"):
                       patch_kt = (
@@ -91,9 +89,7 @@ jobs:
               if content != orig:
                   with open(path, "w", encoding="utf-8") as f:
                       f.write(content)
-                  print("Patched timeout in:", path)
 
-          # 3. Layout XML'lerdeki mikrofon buton simgesini yeni ic_mic_classic ile guncelle
           for xml_path in glob.glob("app/src/main/res/layout/*.xml"):
               with open(xml_path, "r", encoding="utf-8", errors="ignore") as f:
                   xml = f.read()
@@ -102,7 +98,6 @@ jobs:
               if xml != orig_xml:
                   with open(xml_path, "w", encoding="utf-8") as f:
                       f.write(xml)
-                  print("Updated mic icon in:", xml_path)
           EOF
 
       - name: Make gradlew executable

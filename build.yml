@@ -1,0 +1,72 @@
+name: APK derle
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Proje dosyalarini olustur
+        run: |
+          bash proje-olustur.sh
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Sabit imza dosyasini yukle
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "GitHub Secrets icindeki sabit imza kullaniliyor."
+            echo "$KEYSTORE_BASE64" | base64 -d > app/kalin-sabit.keystore
+          elif [ -f app/kalin-sabit.keystore ]; then
+            echo "Depodaki mevcut sabit imza dosyasi kullaniliyor."
+          else
+            echo "Yeni sabit imza dosyasi olusturuluyor (kalici guncelleme icin KEYSTORE_BASE64 secret ekleyin)."
+            keytool -genkeypair -v -keystore app/kalin-sabit.keystore -alias kalin -keyalg RSA -keysize 2048 -validity 10000 -storepass kalinklavye2026 -keypass kalinklavye2026 -dname "CN=Umit Yilmaz, OU=KalinKlavye, O=Umit, L=Istanbul, S=Istanbul, C=TR" -startdate "2026/01/01 00:00:00"
+          fi
+      - name: Imza dosyasini depoya kalici kaydet (ilk seferde)
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ] && ! git ls-files --error-unmatch app/kalin-sabit.keystore >/dev/null 2>&1; then
+            git config user.name "github-actions"
+            git config user.email "actions@github.com"
+            git add -f app/kalin-sabit.keystore
+            git commit -m "Sabit imza dosyasi eklendi"
+            git push origin HEAD:${{ github.ref_name }} || echo "Imza dosyasi depoya kaydedilemedi"
+          fi
+      - name: Imza kontrolu
+        run: |
+          FP=$(keytool -list -v -keystore app/kalin-sabit.keystore -storepass kalinklavye2026 | grep "SHA256:" | head -1 | sed 's/.*SHA256: *//')
+          OLD="D7:C9:24:82:C0:FC:39:3A:BF:2F:82:A7:0F:14:EB:38:F6:51:1E:68:E2:12:98:A1:F6:F4:4D:79:9C:1D:A9:B3"
+          if [ "$FP" = "$OLD" ]; then
+            MSG="IMZA AYNI: bu APK, gonderdiginiz v3.7 APK ile ayni imzali. Dogrudan guncelleme olarak kurulur."
+          else
+            MSG="IMZA FARKLI: bu APK gonderdiginiz v3.7 APK'dan farkli imzali. Ilk seferde eski uygulamayi bir kez kaldirip kurun. Bundan sonraki guncellemeler eskisinin ustune kurulur."
+          fi
+          echo "$MSG"
+          echo "$MSG" >> $GITHUB_STEP_SUMMARY
+          echo "Imza SHA256: $FP" >> $GITHUB_STEP_SUMMARY
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.7
+      - run: gradle assembleDebug --no-daemon
+      - name: APK dosyasini adlandir
+        run: |
+          cd app/build/outputs/apk/debug
+          mv app-debug.apk KalinKlavye-v3.9-b${{ github.run_number }}.apk
+      - name: Release olarak yayinla (zipsiz, dogrudan APK)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "build-${{ github.run_number }}" app/build/outputs/apk/debug/*.apk --title "Kalin Klavye v3.9 (build ${{ github.run_number }})" --notes "Dogrudan indirip kurabilirsiniz." --target ${{ github.sha }} || echo "Release olusturulamadi"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: KalinKlavye-APK
+          path: app/build/outputs/apk/debug/*.apk
